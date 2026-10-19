@@ -13,13 +13,9 @@ import { serviceSummary } from "@/lib/tariffs";
 import { ArrowLeft, Shield, Loader2, CheckCircle, CreditCard } from "lucide-react";
 import { serviceOf } from "@/lib/services";
 
-// Clave PUBLICABLE REAL de Stripe (pública por diseño). Va en el código, igual
-// que en mobile/lib/payments.js, y no en la variable de Vercel: solo hay un
-// backend (Supabase de producción) y su STRIPE_SECRET_KEY es la sk_live, así
-// que preview y local también deben usar la pk_live o el pago no casaría.
-const STRIPE_PUBLISHABLE_KEY =
-  "pk_live_51ToqiV0CdR56sVIhbj0VfKa8mMi0EoQIJUENpcMPBJycbVxzYpxRgeLi3MGCULDhvo4ZnCYwHqnpGZLMK7riIq7J00NkSun8NR";
-const stripePromise = loadStripe(STRIPE_PUBLISHABLE_KEY);
+const stripePromise = process.env.NEXT_PUBLIC_STRIPE_PUBLIC_KEY
+  ? loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLIC_KEY)
+  : null;
 
 const CARD_ELEMENT_OPTIONS = {
   style: {
