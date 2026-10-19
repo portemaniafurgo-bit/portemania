@@ -2,10 +2,14 @@
 // Alta del conductor en Stripe Connect (cuenta Express) para cobrar sus
 // servicios con tarjeta de forma automática. Solo para el propio conductor.
 //
-//  1) Si aún no tiene cuenta, la crea (ES, particular, solo "transfers") con
-//     Idempotency-Key por usuario: dos pulsaciones no crean dos cuentas.
-//  2) Crea un Account Link (account_onboarding): la pantalla de Stripe donde
-//     el conductor mete su DNI y su IBAN. ClicyVoy nunca ve esos datos.
+//  1) Si aún no tiene cuenta, la crea con la API Accounts v2 (Stripe ya no
+//     deja crear cuentas con v1): configuración "recipient" con la capacidad
+//     stripe_balance.stripe_transfers, panel Express, comisiones y pérdidas a
+//     cargo de la plataforma. Idempotency-Key por usuario: dos pulsaciones no
+//     crean dos cuentas.
+//  2) Crea un Account Link v2 (account_onboarding, configuración recipient):
+//     la pantalla de Stripe donde el conductor mete su DNI y su IBAN.
+//     ClicyVoy nunca ve esos datos.
 //
 // Las URLs de vuelta las manda el cliente (web o app), pero solo se aceptan
 // las de nuestra lista: así nadie puede usar esta función para mandar al
@@ -97,17 +101,25 @@ async function findDriverProfile(admin: any, userId: string) {
   return (own || []).find((p: any) => (p.email ? p.email.trim().toLowerCase() === email : !isStaff)) || null;
 }
 
-async function stripe(
-  key: string,
-  method: "GET" | "POST",
-  path: string,
-  params?: URLSearchParams,
-  idempotencyKey?: string,
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
-  if (method === "POST") headers["Content-Type"] = "application/x-www-form-urlencoded";
+// API v2 de Stripe: cuerpo JSON y cabecera Stripe-Version OBLIGATORIA
+// («All API requests to the API /v2 namespace must include the Stripe-Version
+// header», https://docs.stripe.com/api-v2-overview.md). Versión tomada de los
+// ejemplos de https://docs.stripe.com/api/v2/core/accounts/create.md.
+const STRIPE_V2_VERSION = "2026-09-30.endive";
+
+async function stripeV2(key: string, path: string, body: unknown, idempotencyKey?: string) {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${key}`,
+    "Stripe-Version": STRIPE_V2_VERSION,
+    "Content-Type": "application/json",
+  };
+  // En v2, misma clave = misma operación durante 30 días (api-v2-overview.md#idempotency).
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-  const res = await fetch(`https://api.stripe.com/v1/${path}`, { method, headers, body: params });
+  const res = await fetch(`https://api.stripe.com/v2/${path}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
   const data = await res.json();
   return { ok: res.ok, data };
 }
@@ -144,18 +156,34 @@ Deno.serve(async (req: Request) => {
 
   let accountId: string | null = profile.stripe_account_id;
   if (!accountId) {
-    const params = new URLSearchParams({
-      type: "express",
-      country: "ES",
-      business_type: "individual",
-      "capabilities[transfers][requested]": "true",
-      "metadata[user_id]": user.id,
-      "metadata[driver_profile_id]": profile.id,
-    });
+    // POST /v2/core/accounts — https://docs.stripe.com/api/v2/core/accounts/create.md
+    //  · configuration.recipient: «Utilize this configuration if the Account will
+    //    not be the Merchant of Record, like with Separate Charges & Transfers».
+    //  · dashboard "express" exige fees_collector y losses_collector =
+    //    "application" (error account_controller_express_dash_without_application_losses_or_fees).
+    //  · identity.entity_type "individual": «An individual that is not
+    //    registered as a business» (el conductor autónomo, como el
+    //    business_type=individual que usábamos en v1).
     const email = profile.email || user.email;
-    if (email) params.set("email", email);
+    const account: Record<string, unknown> = {
+      dashboard: "express",
+      identity: { country: "es", entity_type: "individual" },
+      configuration: {
+        recipient: {
+          capabilities: { stripe_balance: { stripe_transfers: { requested: true } } },
+        },
+      },
+      defaults: {
+        currency: "eur",
+        locales: ["es-ES"],
+        responsibilities: { fees_collector: "application", losses_collector: "application" },
+      },
+      metadata: { user_id: user.id, driver_profile_id: profile.id },
+    };
+    if (email) account.contact_email = email;
 
-    const created = await stripe(stripeKey, "POST", "accounts", params, `connect_account_${user.id}`);
+    // Clave distinta de la del intento v1 (otra API) para no mezclar repeticiones.
+    const created = await stripeV2(stripeKey, "core/accounts", account, `connect_account_v2_${user.id}`);
     if (!created.ok) {
       console.error("stripe accounts error:", created.data?.error?.message);
       return json({ error: created.data?.error?.message || "Error de Stripe" }, 502);
@@ -181,17 +209,22 @@ Deno.serve(async (req: Request) => {
     if (saved?.stripe_account_id) accountId = saved.stripe_account_id;
   }
 
-  const link = await stripe(
-    stripeKey,
-    "POST",
-    "account_links",
-    new URLSearchParams({
-      account: accountId!,
+  // POST /v2/core/account_links — https://docs.stripe.com/api/v2/core/account-links/create.md
+  // OJO: NO se manda use_case.account_onboarding.configurations. En la versión
+  // 2026-09-30.endive la lista de parámetros solo trae refresh_url, return_url
+  // y collection_options; "configurations": ["recipient"] aparece únicamente
+  // en la RESPUESTA de ejemplo (la toma de la cuenta). Si Stripe respondiera
+  // configs_must_match_to_use_account_links, añadir ese campo aquí.
+  const link = await stripeV2(stripeKey, "core/account_links", {
+    account: accountId,
+    use_case: {
       type: "account_onboarding",
-      refresh_url: body.refresh_url!,
-      return_url: body.return_url!,
-    }),
-  );
+      account_onboarding: {
+        refresh_url: body.refresh_url,
+        return_url: body.return_url,
+      },
+    },
+  });
   if (!link.ok) {
     console.error("stripe account_links error:", link.data?.error?.message);
     return json({ error: link.data?.error?.message || "Error de Stripe" }, 502);

@@ -102,6 +102,50 @@ async function findDriverProfile(admin: Db, userId: string) {
   return (own || []).find((p: any) => (p.email ? p.email.trim().toLowerCase() === email : !isStaff)) || null;
 }
 
+// API v2 de Stripe: cabecera Stripe-Version OBLIGATORIA («All API requests to
+// the API /v2 namespace must include the Stripe-Version header»,
+// https://docs.stripe.com/api-v2-overview.md). Versión tomada de los ejemplos de
+// https://docs.stripe.com/api/v2/core/accounts/retrieve.md.
+const STRIPE_V2_VERSION = "2026-09-30.endive";
+
+/**
+ * Estado de la cuenta de cobro (Accounts v2), sin webhooks.
+ * GET /v2/core/accounts/{id}?include[0]=configuration.recipient&include[1]=requirements
+ * (https://docs.stripe.com/api/v2/core/accounts/retrieve.md; en v2 lo que no se
+ * pide con include llega a null, y los arrays de include van con índice).
+ *  · enabled: configuration.recipient.capabilities.stripe_balance.stripe_transfers.status
+ *    === "active" («Enables this Account to receive /v1/transfers into their
+ *    Stripe Balance») y, SI Stripe informa
+ *    configuration.recipient.capabilities.stripe_balance.payouts, que su status
+ *    también sea "active" (el dinero puede salir a su banco). Ese campo es
+ *    nullable en el objeto y no se puede pedir al crear la configuración
+ *    recipient, así que si viene null no bloquea.
+ *  · submitted: v2 no tiene details_submitted. Se da por enviado cuando ninguna
+ *    requirements.entries espera al conductor (awaiting_action_from "user") con
+ *    minimum_deadline.status "currently_due" o "past_due".
+ */
+async function fetchAccountV2(
+  key: string,
+  accountId: string,
+): Promise<{ ok: true; enabled: boolean; submitted: boolean } | { ok: false; error: string }> {
+  const res = await fetch(
+    `https://api.stripe.com/v2/core/accounts/${encodeURIComponent(accountId)}` +
+      "?include[0]=configuration.recipient&include[1]=requirements",
+    { headers: { Authorization: `Bearer ${key}`, "Stripe-Version": STRIPE_V2_VERSION } },
+  );
+  const account = await res.json();
+  if (!res.ok) return { ok: false, error: account?.error?.message || "stripe v2 accounts error" };
+  const balance = account?.configuration?.recipient?.capabilities?.stripe_balance;
+  const transfersActive = balance?.stripe_transfers?.status === "active";
+  const payoutsOk = balance?.payouts == null || balance.payouts.status === "active";
+  // deno-lint-ignore no-explicit-any
+  const pendingOnUser = (account?.requirements?.entries || []).some((e: any) =>
+    e?.awaiting_action_from === "user" &&
+    (e?.minimum_deadline?.status === "currently_due" || e?.minimum_deadline?.status === "past_due")
+  );
+  return { ok: true, enabled: transfersActive && payoutsOk, submitted: !pendingOnUser };
+}
+
 /** Cargo cobrado de un PaymentIntent: importe neto (menos reembolsos) y el id del cargo. */
 async function chargedAmount(
   key: string,
@@ -165,6 +209,12 @@ async function payOrderPart(
     group,
     (t) => t.metadata?.order_id === order.id && t.metadata?.kind === "order",
   );
+  // Las transferencias siguen en v1 con destination = el acct_ de la cuenta v2:
+  // la capacidad recipient stripe_balance.stripe_transfers «Enables this
+  // Account to receive /v1/transfers into their Stripe Balance»
+  // (https://docs.stripe.com/api/v2/core/accounts/create.md?query=configuration),
+  // y «you can still pass the ID of a v2 Account to an Accounts v1 API endpoint»
+  // (https://docs.stripe.com/connect/accounts-v2.md).
   if (!transfer) {
     const r = await stripe(
       key,
@@ -339,15 +389,15 @@ Deno.serve(async (req: Request) => {
   const profile = await findDriverProfile(admin, order.driver_id);
   if (!profile?.stripe_account_id) return json({ ok: false, reason: "driver_not_connected" });
 
-  const acct = await stripe(stripeKey, "GET", `accounts/${encodeURIComponent(profile.stripe_account_id)}`);
+  const acct = await fetchAccountV2(stripeKey, profile.stripe_account_id);
   if (!acct.ok) {
-    console.error("stripe accounts error:", acct.data?.error?.message);
+    console.error("stripe v2 accounts error:", acct.error);
     return json({ ok: false, reason: "stripe_error" });
   }
-  const enabled = acct.data.payouts_enabled === true && acct.data.capabilities?.transfers === "active";
+  const enabled = acct.enabled;
   await admin
     .from("driver_profiles")
-    .update({ stripe_payouts_enabled: enabled, stripe_details_submitted: acct.data.details_submitted === true })
+    .update({ stripe_payouts_enabled: enabled, stripe_details_submitted: acct.submitted })
     .eq("id", profile.id);
   if (!enabled) return json({ ok: false, reason: "driver_not_connected" });
 

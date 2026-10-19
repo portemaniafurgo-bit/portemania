@@ -3,8 +3,9 @@
 // Lo pide el propio conductor al volver de Stripe, o el staff para cualquier
 // conductor (body.driver_user_id). Consulta la cuenta en Stripe —la fuente de
 // verdad, sin webhooks— y guarda en driver_profiles:
-//   · stripe_payouts_enabled   = payouts_enabled && capabilities.transfers === 'active'
-//   · stripe_details_submitted = details_submitted
+// (cuenta Accounts v2, ver fetchAccountV2):
+//   · stripe_payouts_enabled   = capacidad recipient stripe_balance.stripe_transfers activa
+//   · stripe_details_submitted = nada pendiente del conductor en requirements
 // Con body.dashboard = true y SOLO para el propio conductor, devuelve además
 // un enlace de un solo uso a su panel Express de Stripe (pagos, IBAN…).
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -20,6 +21,50 @@ function json(body: unknown, status = 200) {
     status,
     headers: { ...cors, "Content-Type": "application/json" },
   });
+}
+
+// API v2 de Stripe: cabecera Stripe-Version OBLIGATORIA («All API requests to
+// the API /v2 namespace must include the Stripe-Version header»,
+// https://docs.stripe.com/api-v2-overview.md). Versión tomada de los ejemplos de
+// https://docs.stripe.com/api/v2/core/accounts/retrieve.md.
+const STRIPE_V2_VERSION = "2026-09-30.endive";
+
+/**
+ * Estado de la cuenta de cobro (Accounts v2), sin webhooks.
+ * GET /v2/core/accounts/{id}?include[0]=configuration.recipient&include[1]=requirements
+ * (https://docs.stripe.com/api/v2/core/accounts/retrieve.md; en v2 lo que no se
+ * pide con include llega a null, y los arrays de include van con índice).
+ *  · enabled: configuration.recipient.capabilities.stripe_balance.stripe_transfers.status
+ *    === "active" («Enables this Account to receive /v1/transfers into their
+ *    Stripe Balance») y, SI Stripe informa
+ *    configuration.recipient.capabilities.stripe_balance.payouts, que su status
+ *    también sea "active" (el dinero puede salir a su banco). Ese campo es
+ *    nullable en el objeto y no se puede pedir al crear la configuración
+ *    recipient, así que si viene null no bloquea.
+ *  · submitted: v2 no tiene details_submitted. Se da por enviado cuando ninguna
+ *    requirements.entries espera al conductor (awaiting_action_from "user") con
+ *    minimum_deadline.status "currently_due" o "past_due".
+ */
+async function fetchAccountV2(
+  key: string,
+  accountId: string,
+): Promise<{ ok: true; enabled: boolean; submitted: boolean } | { ok: false; error: string }> {
+  const res = await fetch(
+    `https://api.stripe.com/v2/core/accounts/${encodeURIComponent(accountId)}` +
+      "?include[0]=configuration.recipient&include[1]=requirements",
+    { headers: { Authorization: `Bearer ${key}`, "Stripe-Version": STRIPE_V2_VERSION } },
+  );
+  const account = await res.json();
+  if (!res.ok) return { ok: false, error: account?.error?.message || "stripe v2 accounts error" };
+  const balance = account?.configuration?.recipient?.capabilities?.stripe_balance;
+  const transfersActive = balance?.stripe_transfers?.status === "active";
+  const payoutsOk = balance?.payouts == null || balance.payouts.status === "active";
+  // deno-lint-ignore no-explicit-any
+  const pendingOnUser = (account?.requirements?.entries || []).some((e: any) =>
+    e?.awaiting_action_from === "user" &&
+    (e?.minimum_deadline?.status === "currently_due" || e?.minimum_deadline?.status === "past_due")
+  );
+  return { ok: true, enabled: transfersActive && payoutsOk, submitted: !pendingOnUser };
 }
 
 // is_staff() de la BD (migración 0001), evaluado con la sesión del llamante:
@@ -103,18 +148,14 @@ Deno.serve(async (req: Request) => {
     return json({ connected: false, details_submitted: false, payouts_enabled: false });
   }
 
-  const res = await fetch(
-    `https://api.stripe.com/v1/accounts/${encodeURIComponent(profile.stripe_account_id)}`,
-    { headers: { Authorization: `Bearer ${stripeKey}` } },
-  );
-  const account = await res.json();
-  if (!res.ok) {
-    console.error("stripe accounts error:", account?.error?.message);
+  const account = await fetchAccountV2(stripeKey, profile.stripe_account_id);
+  if (!account.ok) {
+    console.error("stripe v2 accounts error:", account.error);
     return json({ error: "No se pudo consultar Stripe" }, 502);
   }
 
-  const payoutsEnabled = account.payouts_enabled === true && account.capabilities?.transfers === "active";
-  const detailsSubmitted = account.details_submitted === true;
+  const payoutsEnabled = account.enabled;
+  const detailsSubmitted = account.submitted;
 
   const { error: upError } = await admin
     .from("driver_profiles")
@@ -124,6 +165,10 @@ Deno.serve(async (req: Request) => {
 
   let dashboardUrl: string | null = null;
   // El enlace al panel abre la cuenta del conductor SIN contraseña: solo para él.
+  // Sigue siendo v1 (/v1/accounts/{id}/login_links, cuentas con panel Express):
+  // «you can still pass the ID of a v2 Account to an Accounts v1 API endpoint»
+  // (https://docs.stripe.com/connect/accounts-v2.md) y la cuenta se crea con
+  // dashboard "express".
   if (body.dashboard === true && isSelf && detailsSubmitted) {
     const link = await fetch(
       `https://api.stripe.com/v1/accounts/${encodeURIComponent(profile.stripe_account_id)}/login_links`,

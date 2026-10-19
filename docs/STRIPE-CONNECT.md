@@ -31,22 +31,34 @@ charges*, porque el cliente puede pagar antes de que exista conductor):
 
 1. **Cobro** (`create-payment-intent`, sin cambios de importe ni de clave de
    idempotencia): el PaymentIntent lleva ahora `transfer_group = order_<id>`.
-2. **Alta del conductor** (`stripe-connect-onboarding`): crea una cuenta
-   **Express** (España, particular, solo «transfers») y devuelve el enlace de
-   alta de Stripe. Las URLs de vuelta solo pueden ser `clicyvoy.es`,
+2. **Alta del conductor** (`stripe-connect-onboarding`): crea la cuenta con la
+   **API Accounts v2** (`POST /v2/core/accounts`; Stripe ya rechaza crear
+   cuentas con v1): configuración `recipient` con la capacidad
+   `stripe_balance.stripe_transfers`, panel `express`, comisiones y pérdidas a
+   cargo de la plataforma (`application`), España, particular. El enlace de alta
+   es un Account Link v2 (`POST /v2/core/account_links`, `account_onboarding`).
+   Todas las llamadas v2 llevan `Stripe-Version: 2026-09-30.endive` y cuerpo
+   JSON. Las URLs de vuelta solo pueden ser `clicyvoy.es`,
    `www.clicyvoy.es`, `clicyvoy.vercel.app`, `PUBLIC_SITE_URL` (secreto
    opcional), `localhost:3000` con claves de prueba, o el esquema de la app
    `clicyvoy://`.
-3. **Estado** (`stripe-connect-status`): pregunta a Stripe y guarda si la cuenta
-   puede recibir dinero (`payouts_enabled` y capacidad `transfers` activa). Con
-   `dashboard: true`, y solo para el propio conductor, da el enlace a su panel de
-   Stripe. Sin webhooks: se consulta al volver de Stripe y al abrir *Ganancias*.
+3. **Estado** (`stripe-connect-status`): lee la cuenta v2
+   (`GET /v2/core/accounts/{id}` con `include` de `configuration.recipient` y
+   `requirements`) y guarda si puede recibir dinero (capacidad
+   `stripe_transfers` activa y, si Stripe la informa, `payouts` activa) y si ya
+   no le falta nada por rellenar. Con `dashboard: true`, y solo para el propio
+   conductor, da el enlace a su panel Express (sigue siendo
+   `/v1/accounts/{id}/login_links`, que acepta cuentas v2). Sin webhooks: se
+   consulta al volver de Stripe y al abrir *Ganancias*.
 4. **Pago** (`pay-driver`): para un pedido **entregado, con tarjeta, pagado y sin
    transferencia previa**, con el conductor **activo en Stripe**:
    - importe = lo **realmente cobrado** según Stripe (`amount_received` menos lo
      reembolsado) × (100 − comisión) / 100, redondeado al céntimo; la comisión se
      lee de *Ajustes → tarifas* en el servidor;
-   - transferencia con `source_transaction` = el cargo del cliente (Stripe la
+   - el estado de la cuenta se comprueba igual que en el punto 3 (v2);
+   - transferencia **v1** (`POST /v1/transfers`, `destination` = el `acct_` de la
+     cuenta v2: la capacidad `stripe_transfers` existe justo para recibir
+     `/v1/transfers`) con `source_transaction` = el cargo del cliente (Stripe la
      ejecuta cuando ese dinero está disponible, nunca adelanta saldo),
      `Idempotency-Key = transfer_order_<id>`;
    - se guarda `driver_transfer_id`, `driver_transfer_amount`,
