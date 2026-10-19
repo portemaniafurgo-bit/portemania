@@ -9,6 +9,7 @@ import { format, startOfMonth, startOfWeek, isAfter } from "date-fns";
 import { es } from "date-fns/locale";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { useTariffs } from "@/lib/tariffs";
+import StripePayoutsCard from "@/components/driver/StripePayoutsCard";
 
 export default function DriverEarnings() {
   const { user } = useAuth();
@@ -80,6 +81,8 @@ export default function DriverEarnings() {
           </ResponsiveContainer>
         </div>
       </div>
+
+      <StripePayoutsCard />
 
       {/* Commission info */}
       <div className="bg-primary/5 rounded-2xl border border-primary/20 p-4 text-sm text-muted-foreground">

@@ -21,6 +21,7 @@ import PaymentInfo from "@/components/common/PaymentInfo";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchRouteEta, geocodeAlbacete, distanceKm } from "@/lib/eta";
 import { fetchMyDriverProfile } from "@/lib/driverProfile";
+import { payDriverInBackground } from "@/lib/driverPayouts";
 import { format, addMinutes } from "date-fns";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { serviceOf } from "@/lib/services";
@@ -160,6 +161,9 @@ export default function ActiveJob() {
           status: "delivered",
           delivery_time: new Date().toISOString(),
         });
+        // Cobro automático del conductor (Stripe Connect): en segundo plano,
+        // nunca bloquea ni rompe la entrega.
+        if (job?.payment_method === "card") payDriverInBackground(id);
         return;
       }
       const { error } = await supabase.rpc("advance_job_phase", {
@@ -185,6 +189,7 @@ export default function ActiveJob() {
         delivered_signature_at: new Date().toISOString(),
         recipient_name: name,
       });
+      if (job?.payment_method === "card") payDriverInBackground(id);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["job", id] }),
   });

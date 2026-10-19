@@ -20,6 +20,7 @@ import TrackingMap from "../../../components/TrackingMap";
 import ChatBubbleButton from "../../../components/ChatBubbleButton";
 import { useDialog } from "../../../components/Dialog";
 import { uploadProofPhoto, uploadSignature } from "../../../lib/deliveryProof";
+import { payDriverInBackground } from "../../../lib/driverPayouts";
 import { countUnread } from "../../../lib/unread";
 import { takePhoto } from "../../../lib/photos";
 import SignaturePad from "../../../components/SignaturePad";
@@ -516,6 +517,9 @@ export default function TrabajoActivo() {
         .single();
       if (err) throw err;
       patchOrder(data); // el viaje queda TERMINADO en pantalla al instante
+      // Cobro automático del conductor (Stripe Connect): en segundo plano,
+      // nunca bloquea ni rompe la entrega.
+      if (data.payment_method === "card") payDriverInBackground(id);
 
       await stopTracking();
       setShowProof(false);

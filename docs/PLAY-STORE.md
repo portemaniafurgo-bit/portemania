@@ -528,6 +528,11 @@ build nueva (o pasarla como variable de entorno de EAS). No es un secreto —es
 pública por diseño—, pero tiene que ser la del mismo modo que la clave secreta
 del servidor, o los cobros fallan con «No such payment_intent».
 
+⚠️ **Cobros automáticos del conductor (Stripe Connect):** las cuentas de
+conductor conectadas en modo prueba no existen en live. Al cambiar las claves hay
+que vaciarlas en la base de datos y cada conductor vuelve a conectarse. Ver
+`docs/STRIPE-CONNECT.md`, «Pasar a claves live».
+
 > **Escrituras en producción (secretos de Supabase, variables de Vercel) solo
 > con autorización explícita de Luis**, con vista previa antes y comprobación por
 > lectura después.

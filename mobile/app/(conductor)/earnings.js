@@ -11,6 +11,7 @@ import { DEFAULT_TARIFFS, fetchTariffs } from "../../lib/tariffs";
 import { serviceOf } from "../../lib/services";
 import { euro, rating1 } from "../../lib/money";
 import { Caption, Card, Loading, Title } from "../../components/ui";
+import StripePayoutsCard from "../../components/StripePayoutsCard";
 import { useBottomPadding } from "../../lib/layout";
 import { colors, radius, spacing } from "../../theme";
 
@@ -171,6 +172,9 @@ export default function Ganancias() {
         <Caption style={{ textAlign: "center" }}>
           Recibes el {100 - commissionPct} % de cada servicio. Las propinas son íntegras para ti.
         </Caption>
+
+        {/* Cobro automático de los servicios con tarjeta (Stripe Connect) */}
+        <StripePayoutsCard />
 
         {/* Últimos servicios */}
         <Text style={styles.overline}>Últimos servicios</Text>
