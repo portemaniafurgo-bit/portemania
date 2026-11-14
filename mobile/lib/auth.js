@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { supabase } from "./supabase";
+import { SecureStoreAdapter, SUPABASE_URL, supabase } from "./supabase";
 import { unregisterPushToken } from "./push";
 import { stopTracking } from "./tracking";
 import { fetchMyDriverProfile } from "./driverProfile";
@@ -29,6 +29,8 @@ const AuthContext = createContext({
   loading: true,
   signOut: async () => {},
   refreshRole: async () => null,
+  // Reintenta leer la sesión guardada si el arranque se atascó.
+  retrySession: async () => {},
 });
 
 // Supabase no se entera de que una app móvil pasa a segundo plano: sin esto, el
@@ -106,10 +108,32 @@ async function fetchRole(userId) {
 async function getCachedRole(userId) {
   if (!userId) return null;
   try {
-    return await AsyncStorage.getItem(roleCacheKey(userId));
+    const cached = await AsyncStorage.getItem(roleCacheKey(userId));
+    if (cached) return cached;
+    // Migración del caché antiguo: el código anterior solo escribía "driver"
+    // tras una lectura confirmada (y siempre del usuario con sesión), así que
+    // ese valor se conserva; "client" NO, porque podía venir de un fallo. Sin
+    // esto, un conductor sin cobertura en el primer arranque tras actualizar
+    // se quedaría esperando en vez de abrir como conductor.
+    const legacy = await AsyncStorage.getItem(LEGACY_ROLE_CACHE_KEY);
+    await AsyncStorage.removeItem(LEGACY_ROLE_CACHE_KEY);
+    if (legacy === "driver") {
+      await AsyncStorage.setItem(roleCacheKey(userId), "driver");
+      return "driver";
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+/** Clave con la que supabase-js guarda la sesión en el almacenamiento seguro
+ *  (la misma que calcula createClient si no se le da otra). */
+function sessionStorageKey() {
+  return (
+    supabase.auth.storageKey ||
+    `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`
+  );
 }
 
 /**
@@ -180,6 +204,11 @@ export function AuthProvider({ children }) {
   const [driverCheckDone, setDriverCheckDone] = useState(false);
   const hasDriverRef = useRef(null);
   const sessionUserRef = useRef(null);
+  // Lectura de la sesión guardada al arrancar: el efecto la deja aquí para
+  // poder reintentarla desde la pantalla de espera. sessionGenRef descarta
+  // respuestas viejas (p. ej. tras cerrar sesión a mitad).
+  const readSessionRef = useRef(null);
+  const sessionGenRef = useRef(0);
 
   useEffect(() => {
     AsyncStorage.getItem(MODE_KEY)
@@ -212,24 +241,44 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let active = true;
-    AsyncStorage.removeItem(LEGACY_ROLE_CACHE_KEY).catch(() => {});
+    let retryTimer = null;
 
-    // getSession lee del almacenamiento local (no hace red): así el arranque no
-    // se queda colgado si el móvil está sin cobertura. Y AUNQUE algo reviente,
-    // loading termina: una pantalla de carga eterna es el peor fallo posible,
-    // porque no deja ni reintentar. El rol lo resuelve el efecto de abajo.
-    (async () => {
-      let initial = null;
+    // getSession lee del almacenamiento local, pero si el token caducó lo
+    // renueva por red y entonces puede no contestar nunca. A los 8 s NO se
+    // supone "sin sesión" (echaría al usuario al login): se sigue en la
+    // pantalla de espera, que a los 10 s ofrece reintentar o cerrar sesión, y
+    // se vuelve a probar sola cada 8 s. Una excepción sí es "sin sesión":
+    // sesión ilegible = empezar deslogueado. El rol lo resuelve el efecto de
+    // abajo.
+    const readSession = async () => {
+      const gen = ++sessionGenRef.current;
+      clearTimeout(retryTimer);
+      let timer = null;
+      let result;
       try {
-        const { data } = await supabase.auth.getSession();
-        initial = data.session;
+        result = await Promise.race([
+          supabase.auth.getSession().then(({ data }) => ({ session: data.session })),
+          new Promise(resolve => {
+            timer = setTimeout(() => resolve({ timedOut: true }), 8000);
+          }),
+        ]);
       } catch {
-        initial = null; // sesión ilegible = empezar deslogueado
+        result = { session: null };
+      } finally {
+        clearTimeout(timer);
       }
-      if (!active) return;
-      adoptSession(initial);
+      if (!active || gen !== sessionGenRef.current) return;
+      if (result.timedOut) {
+        retryTimer = setTimeout(readSession, 8000);
+        return;
+      }
+      adoptSession(result.session);
+      // Sin sesión, el caché antiguo de rol ya no es de nadie.
+      if (!result.session) AsyncStorage.removeItem(LEGACY_ROLE_CACHE_KEY).catch(() => {});
       setLoading(false);
-    })();
+    };
+    readSessionRef.current = readSession;
+    readSession();
 
     // ⚠️ Sin awaits aquí dentro: Supabase espera a cada callback antes de
     // seguir con sus eventos, y una consulta lenta (o una que pida el token
@@ -239,6 +288,9 @@ export function AuthProvider({ children }) {
       if (!active) return;
       const nextId = next?.user?.id ?? null;
       const sameUser = nextId === userIdRef.current;
+      // La sesión ya se conoce: una lectura de arranque atascada sobra.
+      sessionGenRef.current += 1;
+      clearTimeout(retryTimer);
       adoptSession(next);
       setLoading(false);
       if (!nextId || !sameUser) return; // usuario nuevo: el efecto relee solo
@@ -251,9 +303,15 @@ export function AuthProvider({ children }) {
 
     return () => {
       active = false;
+      clearTimeout(retryTimer);
+      readSessionRef.current = null;
       sub.subscription.unsubscribe();
     };
   }, [adoptSession]);
+
+  const retrySession = useCallback(async () => {
+    await readSessionRef.current?.();
+  }, []);
 
   // Resolución del rol del usuario actual: primero el caché de ESTE usuario
   // (arranque instantáneo), después el servidor. Si el servidor no contesta y
@@ -367,9 +425,24 @@ export function AuthProvider({ children }) {
     try {
       await withTimeout(stopTracking(), 4000);
     } catch {}
+    let signedOut = false;
     try {
-      await withTimeout(supabase.auth.signOut(), 5000);
+      const result = await withTimeout(supabase.auth.signOut(), 5000);
+      signedOut = !!result && !result.error;
     } catch {}
+    // Si Supabase no pudo cerrar (error o sin respuesta), se borra a mano la
+    // sesión guardada en el almacenamiento seguro: si no, al volver a abrir la
+    // app el usuario seguiría dentro.
+    if (!signedOut) {
+      try {
+        supabase.auth.stopAutoRefresh();
+      } catch {}
+      const key = sessionStorageKey();
+      await SecureStoreAdapter.removeItem(key);
+      await SecureStoreAdapter.removeItem(`${key}-code-verifier`);
+    }
+    // Una lectura de arranque aún pendiente ya no puede devolver la sesión.
+    sessionGenRef.current += 1;
     userIdRef.current = null;
     roleRef.current = null;
     hasDriverRef.current = null;
@@ -378,6 +451,7 @@ export function AuthProvider({ children }) {
     setRole(null);
     setHasDriverProfile(null);
     setDriverCheckDone(false);
+    setLoading(false);
     // La cara elegida es de ESTA cuenta: el siguiente que entre en el móvil
     // empieza en la suya por defecto.
     setFacePref("driver");
@@ -430,6 +504,7 @@ export function AuthProvider({ children }) {
         loading,
         signOut,
         refreshRole,
+        retrySession,
       }}
     >
       {children}

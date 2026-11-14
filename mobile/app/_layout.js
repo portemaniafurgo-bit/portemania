@@ -29,7 +29,7 @@ import { colors } from "../theme";
  * 2026). Se espera con la pantalla de siempre y, si tarda, se ofrece reintentar
  * o cerrar sesión: nunca una espera sin salida.
  */
-function EsperandoRol({ refreshRole, signOut }) {
+function EsperandoRol({ onRetry, signOut }) {
   const [stalled, setStalled] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -44,7 +44,7 @@ function EsperandoRol({ refreshRole, signOut }) {
   const retry = async () => {
     setRetrying(true);
     try {
-      await refreshRole();
+      await onRetry();
     } finally {
       setRetrying(false);
     }
@@ -80,7 +80,7 @@ function EsperandoRol({ refreshRole, signOut }) {
  * de cliente.
  */
 function RootNavigation() {
-  const { session, role, mode, loading, refreshRole, signOut } = useAuth();
+  const { session, role, mode, loading, refreshRole, retrySession, signOut } = useAuth();
   const segments = useSegments();
   const router = useRouter();
   // null = aún leyendo el flag; true/false = decidido. Sin esperar a saberlo,
@@ -155,25 +155,35 @@ function RootNavigation() {
     // reportado el 2026-08-18: "nunca vi las pantallas de introducción").
   }, [session, mode, loading, segments, router, onboardingSeen]);
 
-  if (loading) return <Loading label="Abriendo ClicyVoy…" />;
-
-  // Con sesión y sin rol confirmado no se pinta ninguna pantalla de la app:
-  // ni la de cliente ni la de conductor (la key reinicia la espera por cuenta).
-  if (session && !role) {
-    return <EsperandoRol key={session.user?.id} refreshRole={refreshRole} signOut={signOut} />;
-  }
+  // Arrancando, o con sesión y sin rol confirmado: la pantalla de espera
+  // TAPA la app, pero el Stack sigue montado debajo (navegar sin él revienta,
+  // p. ej. al tocar un aviso). El guardia no redirige mientras tanto. La key
+  // reinicia la espera por cuenta.
+  const waiting = loading || (session && !role);
+  const waitKey = loading ? "arranque" : session?.user?.id;
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-      <Stack.Screen name="index" />
-      <Stack.Screen name="(auth)" />
-      <Stack.Screen name="(cliente)" />
-      <Stack.Screen name="(conductor)" />
-      {/* El chat es pantalla completa, no una pestaña (canvas 2g). */}
-      <Stack.Screen name="chat/[id]" />
-      {/* El teléfono que Google no trae, una sola vez tras el alta. */}
-      <Stack.Screen name="completar-perfil" />
-    </Stack>
+    <View style={{ flex: 1 }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="(auth)" />
+        <Stack.Screen name="(cliente)" />
+        <Stack.Screen name="(conductor)" />
+        {/* El chat es pantalla completa, no una pestaña (canvas 2g). */}
+        <Stack.Screen name="chat/[id]" />
+        {/* El teléfono que Google no trae, una sola vez tras el alta. */}
+        <Stack.Screen name="completar-perfil" />
+      </Stack>
+      {waiting ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
+          <EsperandoRol
+            key={waitKey}
+            onRetry={loading ? retrySession : refreshRole}
+            signOut={signOut}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
 

@@ -85,6 +85,10 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
+  // true tras varios intentos fallidos de leer el perfil en la primera carga:
+  // la pantalla deja de ser un "Cargando…" sin salida y ofrece reintentar o
+  // cerrar sesión (los reintentos siguen solos por detrás).
+  const [authError, setAuthError] = useState(false);
   // Último usuario cargado (para decidir fuera del render si se conserva) y
   // contador de cargas: una carga nueva o desmontar cancela los reintentos de
   // la anterior.
@@ -98,6 +102,7 @@ export function AuthProvider({ children }) {
       if (run !== runRef.current) return;
 
       if (result.status === "signedOut") {
+        setAuthError(false);
         userRef.current = null;
         setUser(null);
         setIsAuthenticated(false);
@@ -106,6 +111,7 @@ export function AuthProvider({ children }) {
       }
 
       if (result.status === "ok") {
+        setAuthError(false);
         userRef.current = result.user;
         setUser(result.user);
         setIsAuthenticated(true);
@@ -130,6 +136,7 @@ export function AuthProvider({ children }) {
         setUser(null);
       }
       setIsLoadingAuth(true);
+      if (attempt >= 3) setAuthError(true); // 4 intentos fallidos
       await wait(Math.min(1000 * 2 ** attempt, 8000));
       if (run !== runRef.current) return;
     }
@@ -158,6 +165,8 @@ export function AuthProvider({ children }) {
   const logout = useCallback(
     async (redirectTo = "/") => {
       await supabase.auth.signOut();
+      runRef.current += 1; // corta reintentos pendientes
+      setAuthError(false);
       userRef.current = null;
       setUser(null);
       setIsAuthenticated(false);
@@ -172,6 +181,7 @@ export function AuthProvider({ children }) {
     user,
     isAuthenticated,
     isLoadingAuth,
+    authError,
     supabase,
     logout,
     refresh: loadUser,

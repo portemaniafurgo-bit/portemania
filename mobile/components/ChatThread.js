@@ -49,11 +49,14 @@ function messageDate(message) {
 export default function ChatThread({ orderId, partnerRole }) {
   const router = useRouter();
   const dialog = useDialog();
-  const { user, isDriver } = useAuth();
+  const { user } = useAuth();
   const { order, driver, loading } = useOrder(orderId);
-  // Firma de los mensajes: conductor si puede conducir (incluido un admin con
-  // perfil de conductor), cliente si no.
-  const { messages, send, sending } = useChat(orderId, { user, role: isDriver ? "driver" : "client" });
+  // Firma de los mensajes: el papel que tengo en ESTE pedido (el contrario
+  // del de la otra parte), como en app/chat/[id].js.
+  const { messages, send, sending } = useChat(orderId, {
+    user,
+    role: partnerRole === "client" ? "driver" : "client",
+  });
   const { partnerTyping, notifyTyping } = useTyping(orderId, { user });
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
