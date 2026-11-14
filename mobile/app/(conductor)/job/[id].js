@@ -132,6 +132,10 @@ export default function TrabajoActivo() {
   const { order, loading, patchOrder } = useOrder(id);
 
   const [profile, setProfile] = useState(null);
+  // La última lectura del perfil falló (no es "sin perfil"). profileRetry
+  // fuerza una nueva lectura.
+  const [profileError, setProfileError] = useState(false);
+  const [profileRetry, setProfileRetry] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
   const [error, setError] = useState("");
   // ETA hacia el destino de ahora, que pinta la banda de estado (canvas 1k).
@@ -223,9 +227,30 @@ export default function TrabajoActivo() {
     }
   };
 
+  // El id del perfil hace falta para arrancar el seguimiento GPS: sin él el
+  // cliente no ve la furgoneta. Si la lectura falla se conserva el último
+  // perfil bueno y se reintenta solo cada 5 s mientras la pantalla esté abierta.
   useEffect(() => {
-    fetchMyDriverProfile(user).then(setProfile);
-  }, [user]);
+    if (!user) return;
+    let active = true;
+    let timer = null;
+    (async () => {
+      try {
+        const prof = await fetchMyDriverProfile(user);
+        if (!active) return;
+        setProfile(prof);
+        setProfileError(false);
+      } catch {
+        if (!active) return;
+        setProfileError(true);
+        timer = setTimeout(() => setProfileRetry(n => n + 1), 5000);
+      }
+    })();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [user, profileRetry]);
 
   // Cuánto falta para la siguiente fase, según el SERVIDOR. Se pregunta al
   // entrar, tras cada cambio y al volver a la pantalla.
@@ -997,6 +1022,16 @@ export default function TrabajoActivo() {
         ) : null}
 
         <ErrorText>{error}</ErrorText>
+
+        {profileError && !profile && !finished ? (
+          <Card style={{ backgroundColor: colors.warningBg, borderColor: colors.warning }}>
+            <Body style={{ fontFamily: "DMSans_700Bold" }}>No se pudo cargar tu perfil.</Body>
+            <Caption>
+              Hasta que cargue no se envía tu posición al cliente. Lo seguimos intentando solos.
+            </Caption>
+            <Button title="Reintentar" icon="refresh" onPress={() => setProfileRetry(n => n + 1)} />
+          </Card>
+        ) : null}
 
         {/* Prueba de entrega: foto de lo entregado + firma del receptor.
             Obligatoria en paquetes y compras en tienda; opcional en el resto. */}

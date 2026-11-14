@@ -49,9 +49,11 @@ function messageDate(message) {
 export default function ChatThread({ orderId, partnerRole }) {
   const router = useRouter();
   const dialog = useDialog();
-  const { user, role } = useAuth();
+  const { user, isDriver } = useAuth();
   const { order, driver, loading } = useOrder(orderId);
-  const { messages, send, sending } = useChat(orderId, { user, role });
+  // Firma de los mensajes: conductor si puede conducir (incluido un admin con
+  // perfil de conductor), cliente si no.
+  const { messages, send, sending } = useChat(orderId, { user, role: isDriver ? "driver" : "client" });
   const { partnerTyping, notifyTyping } = useTyping(orderId, { user });
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
