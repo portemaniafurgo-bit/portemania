@@ -17,6 +17,7 @@ import { geocodeAlbacete } from "../../../lib/eta";
 import { setArrivalTarget, startTracking, stopTracking } from "../../../lib/tracking";
 import { ensureBackgroundLocationDisclosure } from "../../../lib/locationDisclosure";
 import TrackingMap from "../../../components/TrackingMap";
+import { pickFix } from "../../../lib/geo";
 import ChatBubbleButton from "../../../components/ChatBubbleButton";
 import { useDialog } from "../../../components/Dialog";
 import { uploadProofPhoto, uploadSignature } from "../../../lib/deliveryProof";
@@ -163,6 +164,8 @@ export default function TrabajoActivo() {
   const [myPos, setMyPos] = useState(null);
   const [fallbackTarget, setFallbackTarget] = useState(null);
   const trackingStarted = useRef(false);
+  // Último fix aceptado para el mapa propio (filtro de lib/geo.js).
+  const lastFixRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -186,16 +189,18 @@ export default function TrabajoActivo() {
             );
           }
         }).catch(() => {});
+        // Misma calidad que lo que ve el cliente (lib/tracking.js): GPS de
+        // alta precisión, cada ~3 s o 10 m, y el mismo filtro de fixes malos,
+        // para que las dos pantallas pinten la furgoneta en la misma calle.
         subscription = await Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.Balanced, timeInterval: 5000, distanceInterval: 20 },
+          { accuracy: Location.Accuracy.High, timeInterval: 3000, distanceInterval: 10 },
           pos => {
-            if (active) {
-              setMyPos({
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
-                updatedAt: new Date().toISOString(),
-              });
-            }
+            if (!active) return;
+            const fix = pickFix([pos], lastFixRef.current, Date.now());
+            if (!fix) return;
+            const ts = Math.min(fix.ts, Date.now());
+            lastFixRef.current = { lat: fix.lat, lng: fix.lng, ts };
+            setMyPos({ lat: fix.lat, lng: fix.lng, updatedAt: new Date(ts).toISOString() });
           },
         );
       } catch {

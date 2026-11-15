@@ -2,6 +2,7 @@ import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
+import { metersBetween, pickFix } from "./geo";
 
 /**
  * Posición del conductor en SEGUNDO PLANO. Es la funcionalidad que justifica la
@@ -18,14 +19,72 @@ const PROFILE_KEY = "driver_profile_id";
 // considera "está llegando". 150 m es una manzana: da tiempo a bajar.
 const ARRIVAL_KEY = "driver_arrival_target";
 const ARRIVAL_RADIUS_M = 150;
+// Último fix ESCRITO en la BD ({ lat, lng, ts }): con él se descartan fixes
+// viejos y saltos imposibles. Vive en AsyncStorage porque la tarea puede
+// arrancar en un proceso nuevo (app cerrada) sin estado de módulo.
+const LAST_FIX_KEY = "driver_last_fix";
+// Versión de las opciones de captura. Si un conductor está a mitad de servicio
+// cuando llega una actualización, el seguimiento ya está arrancado con las
+// opciones viejas: al ver otra versión se le pasan las nuevas (startTracking).
+const OPTIONS_VERSION_KEY = "driver_tracking_options_v";
+const OPTIONS_VERSION = "2";
 
-/** Metros entre dos coordenadas (fórmula del semiverseno). */
-function metersBetween(a, b) {
-  const rad = x => (x * Math.PI) / 180;
-  const h =
-    Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
-    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
-  return 6371000 * 2 * Math.asin(Math.sqrt(h));
+/**
+ * Opciones de captura.
+ *
+ * - `High` y no `BestForNavigation`: en Android las dos (y `Highest`) acaban
+ *   en la misma prioridad nativa, PRIORITY_HIGH_ACCURACY (LocationHelpers.kt
+ *   de expo-location); solo cambian el intervalo y la distancia por defecto,
+ *   que aquí se fijan a mano. Con `Balanced` (lo de antes) Android tiraba de
+ *   wifi y antenas: posiciones a 50-100 m, en otra calle.
+ * - Cada 4 s o 10 m: el cliente ve avanzar la furgoneta de verdad, también a
+ *   120 km/h por la autovía (antes, cada 10 s, eran saltos de 300 m).
+ * - Gasta más batería, pero el seguimiento SOLO corre con un servicio en
+ *   curso (se para al finalizar, cancelar o pasar a No disponible) y el
+ *   conductor suele ir con el móvil cargando en el coche: compensa.
+ */
+const CAPTURE_OPTIONS = {
+  accuracy: Location.Accuracy.High,
+  timeInterval: 4000,
+  distanceInterval: 10,
+  pausesUpdatesAutomatically: false,
+  // Android exige una notificación persistente para el servicio en primer
+  // plano; además le dice al conductor que está compartiendo su posición, que
+  // es lo honesto.
+  foregroundService: {
+    notificationTitle: "ClicyVoy · servicio en curso",
+    notificationBody: "Compartiendo tu posición con el cliente",
+    notificationColor: "#7145d6",
+  },
+};
+
+let lastFixCache = null;
+
+async function readLastFix() {
+  if (lastFixCache) return lastFixCache;
+  try {
+    const raw = await AsyncStorage.getItem(LAST_FIX_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    // Una marca en el futuro (reloj del móvil cambiado) congelaría el mapa
+    // para siempre: todo fix nuevo parecería "más viejo". Se ignora.
+    if (parsed && Number.isFinite(parsed.ts) && parsed.ts <= Date.now() + 60_000) {
+      lastFixCache = parsed;
+      return parsed;
+    }
+  } catch {
+    /* marca ilegible: como si no hubiera */
+  }
+  return null;
+}
+
+async function saveLastFix(fix) {
+  lastFixCache = fix;
+  await AsyncStorage.setItem(LAST_FIX_KEY, JSON.stringify(fix)).catch(() => {});
+}
+
+async function clearLastFix() {
+  lastFixCache = null;
+  await AsyncStorage.removeItem(LAST_FIX_KEY).catch(() => {});
 }
 
 /**
@@ -42,7 +101,7 @@ async function maybeNotifyArrival(position) {
   if (distance > ARRIVAL_RADIUS_M) return;
 
   // Marcar ANTES de llamar: si el push falla, no se reintenta en bucle cada
-  // 10 segundos mientras el conductor espera en el portal.
+  // pocos segundos mientras el conductor espera en el portal.
   await AsyncStorage.removeItem(ARRIVAL_KEY);
   await supabase.functions
     .invoke("send-push", { body: { mode: "driver_arriving", order_id: arrival.orderId } })
@@ -75,35 +134,113 @@ export async function setArrivalTarget(orderId, target, phase) {
   ).catch(() => {});
 }
 
-TaskManager.defineTask(TASK, async ({ data, error }) => {
-  if (error || !data?.locations?.length) return;
+let lastForcedRefreshAt = 0;
 
+/**
+ * Promesa con tope de tiempo: resuelve `fallback` si tarda más de `ms`. Las
+ * ejecuciones de la tarea van en fila, así que una petición colgada (cambio de
+ * antena en la autovía, socket muerto) no puede dejar paradas todas las
+ * posiciones que vienen detrás.
+ */
+function withTimeout(promise, ms, fallback) {
+  let timer;
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Escribe la posición en la fila del conductor. Devuelve true si se guardó. */
+async function writeFix(profileId, fix) {
+  // Cada intento se corta a los 8 s (abortSignal de postgrest-js).
+  const update = () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    return supabase
+      .from("driver_profiles")
+      .update({
+        current_lat: fix.lat,
+        current_lng: fix.lng,
+        // Marca de frescura: la hora del FIX, no la de escritura. Un lote que
+        // llega con retraso no debe presentarse como posición de ahora mismo.
+        // Requiere la migración 0011.
+        location_updated_at: new Date(fix.ts).toISOString(),
+      })
+      .eq("id", profileId)
+      // Pedir la fila de vuelta: si la sesión caducó y no se pudo renovar, la
+      // petición sale con la clave anónima, la RLS no deja tocar nada y el
+      // update "va bien" con 0 filas. Así se nota.
+      .select("id")
+      .abortSignal(controller.signal)
+      .then(
+        result => result,
+        err => ({ data: null, error: err, status: 0 }),
+      )
+      .finally(() => clearTimeout(timer));
+  };
+
+  // Cada petición de supabase-js ya pasa por auth.getSession(), que renueva el
+  // token si está a punto de caducar: no hace falta llamarlo en cada fix. Solo
+  // si la escritura falla por sesión se fuerza la renovación y se reintenta
+  // UNA vez.
+  let { data, error, status } = await update();
+  const authProblem =
+    status === 401 ||
+    status === 403 ||
+    /jwt|token|auth/i.test(error?.message || "") ||
+    (!error && !data?.length);
+  // Como mucho una renovación forzada cada 2 min: si el fallo no es de sesión
+  // (fila borrada, sin red), no se machaca al servidor de auth cada 4 s.
+  if (authProblem && Date.now() - lastForcedRefreshAt > 120_000) {
+    lastForcedRefreshAt = Date.now();
+    await withTimeout(supabase.auth.refreshSession().catch(() => {}), 8000);
+    ({ data, error } = await update());
+  }
+  return !error && !!data?.length;
+}
+
+async function handleLocations(locations) {
   // El id del perfil se guardó al arrancar: esta tarea se ejecuta fuera de
   // React (incluso con la app cerrada), así que no puede rehacer el lookup por
   // email ni leer estado de la interfaz.
   const profileId = await AsyncStorage.getItem(PROFILE_KEY);
   if (!profileId) return;
 
-  // Con la app en segundo plano el refresco automático del token está parado
-  // (lo detiene el listener de AppState para ahorrar batería). El access token
-  // dura 1 hora: en una mudanza larga caducaría y el GPS dejaría de escribir
-  // en silencio. getSession() refresca en perezoso si hace falta.
-  await supabase.auth.getSession();
+  // Del lote, el fix más reciente con buena precisión, no a ciegas el último:
+  // ver pickFix en lib/geo.js.
+  const last = await readLastFix();
+  const fix = pickFix(locations, last, Date.now());
+  if (!fix) return;
+  // El GPS puede ir unos segundos por delante del reloj del móvil: nunca se
+  // escribe una hora futura, y siempre posterior a la anterior.
+  const ts = Math.max(Math.min(fix.ts, Date.now()), (last?.ts || 0) + 1);
+  const accepted = { lat: fix.lat, lng: fix.lng, ts };
 
-  const { latitude, longitude } = data.locations[data.locations.length - 1].coords;
+  if (!(await writeFix(profileId, accepted))) return;
+  await saveLastFix(accepted);
 
-  await supabase
-    .from("driver_profiles")
-    .update({
-      current_lat: latitude,
-      current_lng: longitude,
-      // Marca de frescura: sin ella el cliente no puede distinguir una posición
-      // de hace 3 segundos de una congelada. Requiere la migración 0011.
-      location_updated_at: new Date().toISOString(),
-    })
-    .eq("id", profileId);
+  try {
+    await withTimeout(maybeNotifyArrival({ lat: accepted.lat, lng: accepted.lng }), 8000);
+  } catch {
+    /* el aviso de llegada nunca debe tumbar el seguimiento */
+  }
+}
 
-  await maybeNotifyArrival({ lat: latitude, lng: longitude });
+// Una ejecución de la tarea a la vez: si Android entrega dos lotes seguidos,
+// el segundo espera al primero para no escribir posiciones desordenadas.
+let taskQueue = Promise.resolve();
+
+TaskManager.defineTask(TASK, ({ data, error }) => {
+  if (error || !data?.locations?.length) return Promise.resolve();
+  const locations = data.locations;
+  // Nunca se lanza fuera de la tarea: un error suelto aquí no puede dejar al
+  // cliente sin furgoneta el resto del viaje.
+  // Cada ejecución, como mucho 25 s (dos intentos de escritura, una
+  // renovación de sesión y el aviso de llegada caben de sobra).
+  taskQueue = taskQueue
+    .then(() => withTimeout(handleLocations(locations), 25_000))
+    .catch(() => {});
+  return taskQueue;
 });
 
 /**
@@ -132,22 +269,29 @@ export async function startTracking(profileId) {
 
   await AsyncStorage.setItem(PROFILE_KEY, String(profileId));
 
-  if (await Location.hasStartedLocationUpdatesAsync(TASK)) return { ok: true };
+  if (await Location.hasStartedLocationUpdatesAsync(TASK)) {
+    // Ya en marcha (p. ej. el conductor reabre el servicio). Si se arrancó con
+    // opciones de otra versión de la app, se le pasan las nuevas: volver a
+    // llamar a startLocationUpdatesAsync sobre una tarea ya registrada solo
+    // actualiza sus opciones y reinicia la captura en el sitio, sin parar el
+    // servicio ni la notificación (TaskService.registerTask → setOptions).
+    // Solo se puede con la app delante, que es justo cuando se llama esto.
+    const version = await AsyncStorage.getItem(OPTIONS_VERSION_KEY).catch(() => null);
+    if (version !== OPTIONS_VERSION) {
+      try {
+        await Location.startLocationUpdatesAsync(TASK, CAPTURE_OPTIONS);
+        await AsyncStorage.setItem(OPTIONS_VERSION_KEY, OPTIONS_VERSION).catch(() => {});
+      } catch {
+        // Sigue con las opciones de antes: peor posición, pero posición.
+      }
+    }
+    return { ok: true };
+  }
 
-  await Location.startLocationUpdatesAsync(TASK, {
-    accuracy: Location.Accuracy.Balanced,
-    timeInterval: 10000,
-    distanceInterval: 25,
-    pausesUpdatesAutomatically: false,
-    // Android exige una notificación persistente para el servicio en primer
-    // plano; además le dice al conductor que está compartiendo su posición, que
-    // es lo honesto.
-    foregroundService: {
-      notificationTitle: "ClicyVoy · servicio en curso",
-      notificationBody: "Compartiendo tu posición con el cliente",
-      notificationColor: "#7145d6",
-    },
-  });
+  // Arranque desde cero: lo escrito en un servicio anterior no cuenta.
+  await clearLastFix();
+  await Location.startLocationUpdatesAsync(TASK, CAPTURE_OPTIONS);
+  await AsyncStorage.setItem(OPTIONS_VERSION_KEY, OPTIONS_VERSION).catch(() => {});
 
   return { ok: true };
 }
@@ -157,6 +301,8 @@ export async function stopTracking() {
     await Location.stopLocationUpdatesAsync(TASK);
   }
   await AsyncStorage.removeItem(PROFILE_KEY);
+  await AsyncStorage.removeItem(OPTIONS_VERSION_KEY).catch(() => {});
+  await clearLastFix();
 }
 
 export async function isTracking() {
