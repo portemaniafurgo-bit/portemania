@@ -9,12 +9,17 @@
 --
 --   · La comisión nace al entregar (trigger zz_partner_commission) y espera
 --     hold_days (15) antes de poder cobrarse. "Disponible" NO se guarda: es
---     status = 'pending' y available_at <= now().
+--     status = 'pending', available_at <= now() y el pedido sigue entregado y
+--     PAGADO (payment_status = 'paid').
 --   · Si el pedido deja de estar entregado, la comisión se anula ('reversed');
 --     si ya estaba solicitada o pagada, se deja y se marca para el admin.
---   · Antifraude: si el conductor del servicio es el propio comercial, se marca
---     ('same_driver'); si además se pagó en efectivo, se RETIENE ('held') hasta
---     que el admin la libere.
+--   · Antifraude: sin comisión si el conductor es el propio cliente; RETENIDA
+--     ('held') para el admin si el conductor es el propio comercial, si el
+--     precio final se dispara sobre el presupuesto, o si el comercial estaba
+--     bloqueado / el programa apagado al entregar. Lo que el admin anula no
+--     revive.
+--   · Requiere la 0029 (campos clave del pedido protegidos): sin ella, un
+--     cliente podía tocar el precio o darse el pedido por entregado.
 --   · Cobro: el comercial pide (mínimo 20 €, una vez cada 30 días, con IBAN);
 --     el admin paga por transferencia y lo marca, o lo rechaza.
 --
@@ -38,7 +43,7 @@ create table if not exists public.partners (
   created_date timestamptz not null default now(),
   updated_date timestamptz not null default now(),
   user_id uuid unique references auth.users (id) on delete set null,
-  slug text not null unique check (slug ~ '^[a-z0-9-]{3,30}$'),
+  slug text not null unique check (slug ~ '^[a-z0-9-]{3,30}$' and slug ~ '[a-z0-9]{3}'),
   display_name text not null,
   status text not null default 'active' check (status in ('active', 'blocked')),
   payout_holder text,
@@ -48,7 +53,7 @@ create table if not exists public.partners (
 comment on table public.partners is
   'Comerciales de ClicyVoy Partners. Lectura: el propio usuario o staff. Escritura solo por RPC (partner_activate, partner_update_payout_data, partner_admin_set_status).';
 comment on column public.partners.slug is
-  'Código del enlace /comercial/<slug>. Minúsculas, cifras y guiones, 3–30.';
+  'Código del enlace /comercial/<slug>. Minúsculas, cifras y guiones, 3–30, con al menos 3 letras o cifras seguidas.';
 comment on column public.partners.user_id is
   'Usuario dueño. NULL si borró su cuenta: entonces el comercial cuenta como inactivo.';
 
@@ -94,6 +99,10 @@ create table if not exists public.partner_commissions (
   updated_date timestamptz not null default now(),
   -- Momento (servidor) de la última entrega que la generó o la revivió.
   generated_at timestamptz not null default now(),
+  -- Sello de entrega del SERVIDOR (delivered_stamped_at de la 0027: solo la
+  -- primera entrega) o, si no existe, el momento de generarla. Decide qué
+  -- servicio fue el primero del cliente.
+  delivered_at timestamptz not null default now(),
   partner_id uuid not null references public.partners (id),
   -- Si el admin borra el pedido, la comisión se conserva (rastro contable) y el
   -- trigger zz_partner_commission_on_delete la anula o la marca antes.
@@ -113,9 +122,9 @@ create table if not exists public.partner_commissions (
 );
 
 comment on table public.partner_commissions is
-  'Una comisión por pedido entregado de un cliente atribuido. status: pending (disponible si available_at <= now()), held (retenida para revisión del admin), requested, paid, reversed.';
+  'Una comisión por pedido entregado de un cliente atribuido. status: pending (disponible si available_at <= now() Y el pedido sigue entregado y pagado), held (retenida para revisión del admin), requested, paid, reversed.';
 comment on column public.partner_commissions.flags is
-  'Avisos para el admin: same_driver (el conductor era el propio comercial), order_undelivered (el pedido dejó de estar entregado con la comisión ya pedida o pagada), order_deleted.';
+  'Avisos para el admin: same_driver (el conductor era el propio comercial), cash, price_above_quote (precio muy por encima del presupuesto), partner_blocked, program_disabled, order_undelivered (dejó de estar entregado con la comisión ya pedida o pagada), order_deleted, admin_reversed (anulada por el admin: no revive nunca).';
 comment on column public.partner_commissions.available_at is
   'Fecha desde la que se puede cobrar: hora del SERVIDOR al entregar + hold_days. Nunca delivery_time (lo escribe el conductor).';
 
@@ -136,9 +145,11 @@ alter table public.partner_referrals enable row level security;
 alter table public.partner_commissions enable row level security;
 alter table public.partner_payouts enable row level security;
 
-drop policy if exists partners_select_own_or_staff on public.partners;
-create policy partners_select_own_or_staff on public.partners for select
-  using (user_id = auth.uid() or public.is_staff());
+-- partners y partner_payouts llevan IBAN y titular: solo el propio comercial o
+-- el ADMIN (no los empleados 'staff').
+drop policy if exists partners_select_own_or_admin on public.partners;
+create policy partners_select_own_or_admin on public.partners for select
+  using (user_id = auth.uid() or public.is_admin());
 
 drop policy if exists partner_referrals_select_staff on public.partner_referrals;
 create policy partner_referrals_select_staff on public.partner_referrals for select
@@ -148,10 +159,10 @@ drop policy if exists partner_commissions_select_staff on public.partner_commiss
 create policy partner_commissions_select_staff on public.partner_commissions for select
   using (public.is_staff());
 
-drop policy if exists partner_payouts_select_own_or_staff on public.partner_payouts;
-create policy partner_payouts_select_own_or_staff on public.partner_payouts for select
+drop policy if exists partner_payouts_select_own_or_admin on public.partner_payouts;
+create policy partner_payouts_select_own_or_admin on public.partner_payouts for select
   using (
-    public.is_staff()
+    public.is_admin()
     or exists (
       select 1 from public.partners p
        where p.id = partner_id and p.user_id = auth.uid()
@@ -181,15 +192,18 @@ insert into public.app_settings (key, value) values ('partner_program', '{
   "min_payout": 20,
   "payout_interval_days": 30,
   "claim_window_days": 30,
-  "hold_same_driver_cash": true
+  "hold_same_driver": true,
+  "max_price_quote_ratio": 2
 }'::jsonb)
 on conflict (key) do nothing;
 
 /**
- * Ajustes del programa con los valores por defecto debajo. Si la fila falta o
- * no es un objeto, el programa cuenta como APAGADO. No valida tipos a
- * propósito: un valor roto hace fallar a quien lo use (y el trigger lo
- * absorbe sin bloquear la entrega).
+ * Ajustes del programa, SANEADOS: cada valor que no sea un número dentro de su
+ * rango (o un sí/no) se sustituye por el de por defecto, así un ajuste mal
+ * escrito en el panel nunca rompe una entrega ni regala porcentajes absurdos.
+ * Si la fila falta o no es un objeto, el programa cuenta como APAGADO; un
+ * "enabled" ilegible, también.
+ * hold_same_driver acepta el nombre antiguo hold_same_driver_cash.
  */
 create or replace function public.partner_program_settings()
 returns jsonb
@@ -201,14 +215,55 @@ as $$
 declare
   v_defaults jsonb := '{"enabled": true, "first_pct": 5, "repeat_pct": 2, "hold_days": 15,
     "min_payout": 20, "payout_interval_days": 30, "claim_window_days": 30,
-    "hold_same_driver_cash": true}'::jsonb;
+    "hold_same_driver": true, "max_price_quote_ratio": 2}'::jsonb;
+  -- clave: [mínimo, máximo]
+  v_ranges jsonb := '{"first_pct": [0, 50], "repeat_pct": [0, 50], "hold_days": [0, 365],
+    "min_payout": [0, 100000], "payout_interval_days": [0, 365],
+    "claim_window_days": [0, 3650], "max_price_quote_ratio": [1, 100]}'::jsonb;
   v_value jsonb;
+  v_out jsonb;
+  v_key text;
+  v_bounds jsonb;
+  v_text text;
+  v_num numeric;
+  v_bool jsonb;
 begin
   select value into v_value from public.app_settings where key = 'partner_program';
   if v_value is null or jsonb_typeof(v_value) <> 'object' then
     return v_defaults || '{"enabled": false}'::jsonb;
   end if;
-  return v_defaults || v_value;
+
+  v_out := v_defaults;
+
+  -- enabled: ilegible = apagado (lo prudente).
+  if v_value ? 'enabled' then
+    v_bool := v_value->'enabled';
+    v_out := v_out || jsonb_build_object('enabled',
+      case when jsonb_typeof(v_bool) = 'boolean' then v_bool
+           when lower(v_value->>'enabled') in ('true', 'false') then to_jsonb(lower(v_value->>'enabled')::boolean)
+           else 'false'::jsonb end);
+  end if;
+
+  -- hold_same_driver (o el nombre antiguo): ilegible = retener (lo prudente).
+  v_bool := coalesce(v_value->'hold_same_driver', v_value->'hold_same_driver_cash');
+  if v_bool is not null then
+    v_out := v_out || jsonb_build_object('hold_same_driver',
+      case when jsonb_typeof(v_bool) = 'boolean' then v_bool
+           when lower(v_bool #>> '{}') in ('true', 'false') then to_jsonb(lower(v_bool #>> '{}')::boolean)
+           else 'true'::jsonb end);
+  end if;
+
+  for v_key, v_bounds in select key, value from jsonb_each(v_ranges) loop
+    v_text := btrim(coalesce(v_value->>v_key, ''));
+    if v_text ~ '^-?[0-9]+(\.[0-9]+)?$' then
+      v_num := v_text::numeric;
+      if v_num between (v_bounds->>0)::numeric and (v_bounds->>1)::numeric then
+        v_out := v_out || jsonb_build_object(v_key, v_num);
+      end if;
+    end if;
+  end loop;
+
+  return v_out;
 end;
 $$;
 
@@ -226,6 +281,38 @@ $$;
 
 revoke all on function public.partner_first_name(text) from public, anon, authenticated;
 
+/**
+ * Estado EFECTIVO de una comisión. Solo 'pending' se desdobla:
+ *   · 'awaiting_payment' si su pedido ya no existe, no está entregado o no
+ *     está pagado (un efectivo sin confirmar, una tarjeta sin cobrar);
+ *   · 'available' si además ya pasó el periodo de espera;
+ *   · 'pending' mientras dura la espera.
+ * Es la ÚNICA definición de "disponible": la usan el panel, la lista y la
+ * solicitud de cobro.
+ */
+create or replace function public.partner_effective_status(
+  p_status text, p_available_at timestamptz, p_request_id uuid
+) returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if p_status <> 'pending' then return p_status; end if;
+  if p_request_id is null or not exists (
+    select 1 from public.transport_requests t
+     where t.id = p_request_id and t.status = 'delivered' and t.payment_status = 'paid'
+  ) then
+    return 'awaiting_payment';
+  end if;
+  if p_available_at <= now() then return 'available'; end if;
+  return 'pending';
+end;
+$$;
+
+revoke all on function public.partner_effective_status(text, timestamptz, uuid) from public, anon, authenticated;
+
 /** Totales de un comercial. Lo anulado no suma en ningún total salvo 'reversed'. */
 create or replace function public.partner_totals(p_partner_id uuid)
 returns jsonb
@@ -235,17 +322,22 @@ security definer
 set search_path = public
 as $$
   select jsonb_build_object(
-    'generated',    coalesce(sum(amount) filter (where status <> 'reversed'), 0),
-    'available',    coalesce(sum(amount) filter (where status = 'pending' and available_at <= now()), 0),
-    'pending_hold', coalesce(sum(amount) filter (where status = 'pending' and available_at > now()), 0),
-    'held',         coalesce(sum(amount) filter (where status = 'held'), 0),
-    'requested',    coalesce(sum(amount) filter (where status = 'requested'), 0),
-    'paid',         coalesce(sum(amount) filter (where status = 'paid'), 0),
-    'reversed',     coalesce(sum(amount) filter (where status = 'reversed'), 0),
-    'services',     count(*) filter (where status <> 'reversed')
+    'generated',        coalesce(sum(s.amount) filter (where s.eff <> 'reversed'), 0),
+    'available',        coalesce(sum(s.amount) filter (where s.eff = 'available'), 0),
+    'pending_hold',     coalesce(sum(s.amount) filter (where s.eff = 'pending'), 0),
+    'awaiting_payment', coalesce(sum(s.amount) filter (where s.eff = 'awaiting_payment'), 0),
+    'held',             coalesce(sum(s.amount) filter (where s.eff = 'held'), 0),
+    'requested',        coalesce(sum(s.amount) filter (where s.eff = 'requested'), 0),
+    'paid',             coalesce(sum(s.amount) filter (where s.eff = 'paid'), 0),
+    'reversed',         coalesce(sum(s.amount) filter (where s.eff = 'reversed'), 0),
+    'services',         count(*) filter (where s.eff <> 'reversed')
   )
-  from public.partner_commissions
-  where partner_id = p_partner_id;
+  from (
+    select c.amount,
+           public.partner_effective_status(c.status, c.available_at, c.request_id) as eff
+      from public.partner_commissions c
+     where c.partner_id = p_partner_id
+  ) s;
 $$;
 
 revoke all on function public.partner_totals(uuid) from public, anon, authenticated;
@@ -274,6 +366,9 @@ declare
   v_existing public.partner_commissions%rowtype;
   v_base numeric;
   v_penalty numeric;
+  v_quote numeric;
+  v_ratio numeric;
+  v_delivered_at timestamptz;
   v_kind text;
   v_pct numeric;
   v_amount numeric;
@@ -283,21 +378,19 @@ declare
 begin
   begin
     if new.status = 'delivered' and old.status is distinct from 'delivered' then
-      v_settings := public.partner_program_settings();
-      if not coalesce((v_settings->>'enabled')::boolean, false) then return new; end if;
       if new.created_by_id is null then return new; end if;
+      -- Sin conductor, o el conductor es el propio cliente: no hay comisión.
+      if new.driver_id is null or new.driver_id = new.created_by_id then return new; end if;
 
       -- Bloquea la fila de la cartera: dos entregas simultáneas del mismo
-      -- cliente no pueden ser las dos 'first'.
+      -- cliente se ordenan (no pueden ser las dos 'first').
       select * into v_ref from public.partner_referrals
        where client_user_id = new.created_by_id
        for update;
       if v_ref.client_user_id is null then return new; end if;
 
       select * into v_partner from public.partners where id = v_ref.partner_id;
-      if v_partner.id is null or v_partner.status <> 'active' or v_partner.user_id is null then
-        return new;
-      end if;
+      if v_partner.id is null then return new; end if;
 
       select * into v_existing from public.partner_commissions
        where request_id = new.id
@@ -306,24 +399,36 @@ begin
       if v_existing.id is not null and v_existing.status <> 'reversed' then
         return new;
       end if;
+      -- Lo que anuló el admin no revive nunca.
+      if v_existing.id is not null and 'admin_reversed' = any (v_existing.flags) then
+        return new;
+      end if;
+
+      v_settings := public.partner_program_settings();
 
       -- Base: precio final (o estimado) sin la penalización de una cancelación
-      -- anterior que se cobró en este pedido (línea 'pending_cancellation' del
-      -- desglose, migración 0020). La propina va en tip_amount: no se suma.
+      -- anterior cobrada en este pedido (línea 'pending_cancellation', 0020).
+      -- La propina va aparte (tip_amount): no se suma.
       v_penalty := 0;
       if jsonb_typeof(new.price_breakdown) = 'array' then
-        select coalesce(sum((l->>'amount')::numeric), 0) into v_penalty
+        select greatest(coalesce(sum((l->>'amount')::numeric), 0), 0) into v_penalty
           from jsonb_array_elements(new.price_breakdown) l
          where l->>'key' = 'pending_cancellation';
       end if;
       v_base := greatest(coalesce(new.final_price, new.estimated_price, 0) - v_penalty, 0);
 
-      -- 'first' si el cliente no tiene OTRA comisión viva (se excluye este pedido).
+      -- Sello de entrega del servidor (0027). to_jsonb para no depender de que
+      -- la columna exista; si no, ahora.
+      v_delivered_at := coalesce((to_jsonb(new)->>'delivered_stamped_at')::timestamptz, now());
+
+      -- 'first' si este es el servicio entregado MÁS ANTIGUO de los vivos del
+      -- cliente (por sello del servidor) y no hay ya otro 'first' vivo.
       if exists (
-        select 1 from public.partner_commissions
-         where client_user_id = new.created_by_id
-           and status <> 'reversed'
-           and request_id is distinct from new.id
+        select 1 from public.partner_commissions c
+         where c.client_user_id = new.created_by_id
+           and c.status <> 'reversed'
+           and c.request_id is distinct from new.id
+           and (c.kind = 'first' or c.delivered_at < v_delivered_at)
       ) then
         v_kind := 'repeat';
         v_pct := (v_settings->>'repeat_pct')::numeric;
@@ -335,17 +440,43 @@ begin
       v_amount := round(v_base * coalesce(v_pct, 0) / 100, 2);
       if v_amount is null or v_amount <= 0 then return new; end if;
 
-      -- Antifraude: el conductor del servicio es el propio comercial.
-      v_flags := '{}';
+      -- Avisos y retención. Al revivir se conservan los avisos anteriores.
+      v_flags := coalesce(v_existing.flags, '{}');
       v_status := 'pending';
-      if new.driver_id is not null and new.driver_id = v_partner.user_id then
-        v_flags := array_append(v_flags, 'same_driver');
-        if new.payment_method = 'cash'
-           and coalesce((v_settings->>'hold_same_driver_cash')::boolean, true) then
-          v_flags := array_append(v_flags, 'cash');
-          v_status := 'held';
-        end if;
+
+      -- El conductor del servicio es el propio comercial: SIEMPRE retenida.
+      if new.driver_id = v_partner.user_id then
+        v_flags := v_flags || array['same_driver'];
+        if new.payment_method = 'cash' then v_flags := v_flags || array['cash']; end if;
+        if coalesce((v_settings->>'hold_same_driver')::boolean, true) then v_status := 'held'; end if;
       end if;
+
+      -- Precio final muy por encima del presupuesto: retenida para el admin.
+      -- Si compute_quote no existe o falla, se sigue sin esta comprobación.
+      begin
+        v_quote := (public.compute_quote(to_jsonb(new))->>'total')::numeric;
+      exception when others then
+        v_quote := null;
+      end;
+      v_ratio := coalesce((v_settings->>'max_price_quote_ratio')::numeric, 2);
+      if v_quote is not null and v_quote > 0 and v_base > v_quote * v_ratio then
+        v_flags := v_flags || array['price_above_quote'];
+        v_status := 'held';
+      end if;
+
+      -- Comercial bloqueado (o sin usuario) o programa apagado: se crea igual,
+      -- retenida, para que el siguiente servicio del cliente no cuente como
+      -- 'first' por error. El admin decide.
+      if v_partner.status <> 'active' or v_partner.user_id is null then
+        v_flags := v_flags || array['partner_blocked'];
+        v_status := 'held';
+      end if;
+      if not coalesce((v_settings->>'enabled')::boolean, false) then
+        v_flags := v_flags || array['program_disabled'];
+        v_status := 'held';
+      end if;
+
+      select coalesce(array_agg(distinct f order by f), '{}') into v_flags from unnest(v_flags) f;
 
       -- Hora del servidor, nunca delivery_time.
       v_available_at := now() + make_interval(days => coalesce((v_settings->>'hold_days')::int, 15));
@@ -353,14 +484,17 @@ begin
       if v_existing.id is null then
         insert into public.partner_commissions (
           partner_id, request_id, client_user_id, driver_id, payment_method,
-          kind, base_amount, rate_pct, amount, status, available_at, flags, generated_at
+          kind, base_amount, rate_pct, amount, status, available_at, flags,
+          generated_at, delivered_at
         ) values (
           v_partner.id, new.id, new.created_by_id, new.driver_id, new.payment_method,
-          v_kind, v_base, v_pct, v_amount, v_status, v_available_at, v_flags, now()
+          v_kind, v_base, v_pct, v_amount, v_status, v_available_at, v_flags,
+          now(), v_delivered_at
         )
         on conflict (request_id) do nothing;
       else
-        -- Estaba anulada y el pedido vuelve a entregarse: se revive recalculada.
+        -- Estaba anulada (no por el admin) y el pedido vuelve a entregarse:
+        -- se revive recalculada.
         update public.partner_commissions
            set partner_id = v_partner.id,
                client_user_id = new.created_by_id,
@@ -375,6 +509,7 @@ begin
                flags = v_flags,
                payout_id = null,
                generated_at = now(),
+               delivered_at = v_delivered_at,
                updated_date = now()
          where id = v_existing.id;
       end if;
@@ -478,7 +613,7 @@ begin
   if char_length(v_name) < 2 or char_length(v_name) > 60 then
     return jsonb_build_object('ok', false, 'reason', 'bad_name');
   end if;
-  if v_slug !~ '^[a-z0-9-]{3,30}$' then
+  if v_slug !~ '^[a-z0-9-]{3,30}$' or v_slug !~ '[a-z0-9]{3}' then
     return jsonb_build_object('ok', false, 'reason', 'bad_slug');
   end if;
   if v_slug = any (array[
@@ -599,7 +734,9 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'has_orders');
   end if;
 
-  select created_date into v_profile_created from public.profiles where id = v_uid;
+  -- Antigüedad de la CUENTA (auth.users), no del perfil: el perfil se puede
+  -- recrear, la cuenta no.
+  select created_at into v_profile_created from auth.users where id = v_uid;
   if v_profile_created is null
      or v_profile_created < now() - make_interval(days => coalesce((v_settings->>'claim_window_days')::int, 30)) then
     return jsonb_build_object('ok', false, 'reason', 'not_new');
@@ -634,12 +771,15 @@ declare
   v_enabled boolean := coalesce((public.partner_program_settings()->>'enabled')::boolean, false);
 begin
   select * into v_partner from public.partners where slug = lower(btrim(coalesce(p_slug, '')));
-  if v_partner.id is null then
+  -- Desconocido, bloqueado, sin usuario o programa apagado: la MISMA
+  -- respuesta (no se distingue un código que existe de uno que no).
+  if v_partner.id is null or not v_enabled
+     or v_partner.status <> 'active' or v_partner.user_id is null then
     return jsonb_build_object('first_name', null, 'active', false);
   end if;
   return jsonb_build_object(
     'first_name', public.partner_first_name(v_partner.display_name),
-    'active', v_enabled and v_partner.status = 'active' and v_partner.user_id is not null
+    'active', true
   );
 end;
 $$;
@@ -796,7 +936,11 @@ $$;
 revoke all on function public.partner_clients() from public, anon;
 grant execute on function public.partner_clients() to authenticated;
 
-/** Comisiones del comercial con su estado efectivo ('available' calculado). */
+/**
+ * Comisiones del comercial con su estado efectivo ('available' /
+ * 'awaiting_payment' calculados). Sin el precio del pedido y con fechas sin
+ * hora: el comercial no necesita (ni debe) poder reconstruir el servicio.
+ */
 create or replace function public.partner_commission_list(p_limit int default 100)
 returns jsonb
 language plpgsql
@@ -811,24 +955,22 @@ begin
   select id into v_pid from public.partners where user_id = auth.uid();
   if v_pid is null then return '[]'::jsonb; end if;
 
-  select coalesce(jsonb_agg(x.obj order by x.generated_at desc), '[]'::jsonb) into v_rows
+  select coalesce(jsonb_agg(x.obj order by x.delivered_at desc, x.id), '[]'::jsonb) into v_rows
     from (
-      select c.generated_at,
+      select c.delivered_at, c.id,
              jsonb_build_object(
-               'date', c.generated_at,
+               'date', to_char(c.delivered_at at time zone 'Europe/Madrid', 'YYYY-MM-DD'),
                'kind', c.kind,
-               'base', c.base_amount,
                'pct', c.rate_pct,
                'amount', c.amount,
-               'status', case when c.status = 'pending' and c.available_at <= now() then 'available'
-                              else c.status end,
-               'available_at', c.available_at,
+               'status', public.partner_effective_status(c.status, c.available_at, c.request_id),
+               'available_at', to_char(c.available_at at time zone 'Europe/Madrid', 'YYYY-MM-DD'),
                'client_first_name', public.partner_first_name(pr.full_name)
              ) as obj
         from public.partner_commissions c
         left join public.profiles pr on pr.id = c.client_user_id
        where c.partner_id = v_pid
-       order by c.generated_at desc
+       order by c.delivered_at desc, c.id
        limit greatest(1, least(coalesce(p_limit, 100), 500))
     ) x;
 
@@ -861,7 +1003,9 @@ declare
 begin
   if auth.uid() is null then return jsonb_build_object('ok', false, 'reason', 'not_authenticated'); end if;
 
-  select * into v_partner from public.partners where user_id = auth.uid() for update;
+  -- for no key update: ordena dos peticiones simultáneas del mismo comercial
+  -- sin bloquear las claves foráneas que apuntan a su fila.
+  select * into v_partner from public.partners where user_id = auth.uid() for no key update;
   if v_partner.id is null then return jsonb_build_object('ok', false, 'reason', 'not_partner'); end if;
   if v_partner.status <> 'active' then return jsonb_build_object('ok', false, 'reason', 'inactive'); end if;
   if v_partner.payout_holder is null or v_partner.payout_iban is null then
@@ -884,11 +1028,11 @@ begin
 
   select array_agg(s.id), coalesce(sum(s.amount), 0) into v_ids, v_sum
     from (
-      select id, amount from public.partner_commissions
-       where partner_id = v_partner.id
-         and status = 'pending'
-         and available_at <= now()
-       for update
+      select c.id, c.amount from public.partner_commissions c
+       where c.partner_id = v_partner.id
+         and c.status = 'pending'
+         and public.partner_effective_status(c.status, c.available_at, c.request_id) = 'available'
+       for update of c
     ) s;
 
   v_min := coalesce((v_settings->>'min_payout')::numeric, 20);
@@ -953,7 +1097,11 @@ begin
              'order_undelivered', (select count(*) from public.partner_commissions c
                                     where c.partner_id = p.id and 'order_undelivered' = any (c.flags)),
              'order_deleted', (select count(*) from public.partner_commissions c
-                                where c.partner_id = p.id and 'order_deleted' = any (c.flags)))
+                                where c.partner_id = p.id and 'order_deleted' = any (c.flags)),
+             'price_above_quote', (select count(*) from public.partner_commissions c
+                                    where c.partner_id = p.id and 'price_above_quote' = any (c.flags)),
+             'admin_reversed', (select count(*) from public.partner_commissions c
+                                 where c.partner_id = p.id and 'admin_reversed' = any (c.flags)))
          ) order by p.created_date desc), '[]'::jsonb)
     into v_rows
     from public.partners p
@@ -1038,7 +1186,7 @@ declare
   v_note text := nullif(btrim(coalesce(p_note, '')), '');
 begin
   if not public.is_admin() then raise exception 'Solo el administrador'; end if;
-  if p_action not in ('paid', 'rejected') then
+  if p_action is null or p_action not in ('paid', 'rejected') then
     return jsonb_build_object('ok', false, 'reason', 'bad_action');
   end if;
 
@@ -1057,12 +1205,26 @@ begin
        set status = 'paid', updated_date = now()
      where payout_id = p_id and status = 'requested';
   else
+    -- Se bloquean (en lectura) los pedidos para que nadie los "desentregue"
+    -- mientras se decide qué vuelve a pendiente y qué se anula.
+    perform 1 from public.transport_requests t
+     where t.id in (select c.request_id from public.partner_commissions c
+                     where c.payout_id = p_id and c.request_id is not null)
+       for share;
+
     update public.partner_commissions c
        set status = case
              when c.request_id is not null and exists (
                select 1 from public.transport_requests t
                 where t.id = c.request_id and t.status = 'delivered') then 'pending'
              else 'reversed' end,
+           -- Anulada por decisión del admin: no revive aunque se re-entregue.
+           flags = case
+             when c.request_id is not null and exists (
+               select 1 from public.transport_requests t
+                where t.id = c.request_id and t.status = 'delivered') then c.flags
+             when 'admin_reversed' = any (c.flags) then c.flags
+             else array_append(c.flags, 'admin_reversed') end,
            payout_id = null,
            updated_date = now()
      where c.payout_id = p_id and c.status = 'requested';
@@ -1086,7 +1248,7 @@ declare
   v_found boolean;
 begin
   if not public.is_admin() then raise exception 'Solo el administrador'; end if;
-  if p_status not in ('active', 'blocked') then
+  if p_status is null or p_status not in ('active', 'blocked') then
     return jsonb_build_object('ok', false, 'reason', 'bad_status');
   end if;
   select true, user_id into v_found, v_user from public.partners where id = p_partner;
@@ -1114,7 +1276,7 @@ declare
   v_status text;
 begin
   if not public.is_admin() then raise exception 'Solo el administrador'; end if;
-  if p_action not in ('release', 'reverse') then
+  if p_action is null or p_action not in ('release', 'reverse') then
     return jsonb_build_object('ok', false, 'reason', 'bad_action');
   end if;
 
@@ -1132,7 +1294,13 @@ begin
     if v_status not in ('pending', 'held') then
       return jsonb_build_object('ok', false, 'reason', 'bad_status', 'status', v_status);
     end if;
-    update public.partner_commissions set status = 'reversed', updated_date = now() where id = p_id;
+    -- Marca 'admin_reversed': el trigger no la revive aunque se re-entregue.
+    update public.partner_commissions
+       set status = 'reversed',
+           flags = case when 'admin_reversed' = any (flags) then flags
+                        else array_append(flags, 'admin_reversed') end,
+           updated_date = now()
+     where id = p_id;
   end if;
 
   return jsonb_build_object('ok', true);
@@ -1172,10 +1340,10 @@ begin
                'pct', c.rate_pct,
                'amount', c.amount,
                'status', c.status,
-               'effective_status', case when c.status = 'pending' and c.available_at <= now()
-                                        then 'available' else c.status end,
+               'effective_status', public.partner_effective_status(c.status, c.available_at, c.request_id),
                'available_at', c.available_at,
                'generated_at', c.generated_at,
+               'delivered_at', c.delivered_at,
                'payout_id', c.payout_id,
                'flags', to_jsonb(c.flags)
              ) as obj
