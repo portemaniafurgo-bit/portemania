@@ -136,12 +136,18 @@ const SAFETY_POLL_MS = 15_000;
  * posición del objeto `driver` del padre y se tiraba y rehacía cada vez que
  * este cambiaba, perdiendo eventos en el hueco. Las tres fuentes (fila
  * inicial, eventos y sondeo de rescate) pasan por `accept`, que descarta una
- * posición más vieja que la que ya se enseña: un evento atrasado no puede
- * hacer retroceder a la furgoneta.
+ * posición algo más vieja que la que ya se enseña: un evento atrasado no
+ * puede hacer retroceder a la furgoneta.
+ *
+ * `active`: solo con el pedido en curso se sondea de rescate; en el historial
+ * (entregado, cancelado) no hay nada que vigilar.
  */
-export function useDriverLocation(driver) {
+export function useDriverLocation(driver, { active = true } = {}) {
   const [location, setLocation] = useState(null);
   const shownRef = useRef(null);
+  // En ref: cambiar de fase no debe rehacer la suscripción.
+  const pollEnabledRef = useRef(active);
+  pollEnabledRef.current = active;
 
   const accept = useCallback(row => {
     const lat = Number(row?.current_lat);
@@ -152,7 +158,10 @@ export function useDriverLocation(driver) {
     if (prev) {
       const prevMs = timeOf(prev.updatedAt);
       const nextMs = timeOf(updatedAt);
-      if (prevMs != null && nextMs != null && nextMs < prevMs) return;
+      // Solo si es más vieja por menos de 60 s. Una diferencia mayor huele a
+      // relojes distintos (marcas de la versión anterior o de la web del
+      // conductor, con la hora de escritura) y se acepta.
+      if (prevMs != null && nextMs != null && nextMs < prevMs && prevMs - nextMs < 60_000) return;
       // La misma posición otra vez (fila inicial repetida, sondeo): nada que pintar.
       if (prev.lat === lat && prev.lng === lng && prev.updatedAt === updatedAt) return;
     }
@@ -187,7 +196,7 @@ export function useDriverLocation(driver) {
       .subscribe();
 
     const poll = setInterval(async () => {
-      if (!active || Date.now() - lastEventAt < LIVE_SILENCE_MS) return;
+      if (!active || !pollEnabledRef.current || Date.now() - lastEventAt < LIVE_SILENCE_MS) return;
       try {
         const { data } = await supabase
           .from("driver_profiles")

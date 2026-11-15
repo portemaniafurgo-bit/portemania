@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Dimensions, Pressable, StyleSheet, Text, View } from "react-native";
 import { Camera, GeoJSONSource, Layer, Map, Marker } from "@maplibre/maplibre-react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useIsFocused } from "expo-router";
 import { fetchRouteEta, straightLineEta } from "../lib/eta";
 import { distanceToPolyline, glidePlan, lerpPoint } from "../lib/geo";
 import { locationFreshness } from "../lib/orders";
@@ -61,6 +62,9 @@ const ROUTE_REFRESH_MS = 45_000;
 const ROUTE_MIN_GAP_MS = 10_000;
 // Sin ninguna ruta buena todavía (OSRM caído), se reintenta cada 15 s.
 const ROUTE_RETRY_MS = 15_000;
+// Una petición sin respuesta en 20 s se da por muerta (eta.js la corta a los
+// 10 s, esto es la red de seguridad) y no bloquea las siguientes.
+const ROUTE_DEAD_MS = 20_000;
 // La etiqueta «en vivo / hace N min» se recalcula sola cada 15 s: si dejan de
 // llegar posiciones, tiene que acabar diciéndolo.
 const FRESHNESS_TICK_MS = 15_000;
@@ -93,6 +97,11 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
     receivedAt: Date.now(),
   });
   const frameRef = useRef(null);
+  // Con otra pantalla encima (el chat), sin animación: se coloca de golpe y
+  // no corre ningún fotograma que nadie ve.
+  const focused = useIsFocused();
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
 
   const stop = () => {
     if (frameRef.current != null) globalThis.cancelAnimationFrame(frameRef.current);
@@ -119,7 +128,7 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
       shownRef.current = point;
       setShown(point);
     };
-    if (plan.instant) {
+    if (plan.instant || !focusedRef.current) {
       paint(to);
       return;
     }
@@ -141,6 +150,15 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
     };
     frameRef.current = globalThis.requestAnimationFrame(step);
   }, [position.lat, position.lng, position.updatedAt]);
+
+  // Al perder el foco a mitad de deslizamiento, a su sitio y sin fotogramas.
+  useEffect(() => {
+    if (focused || frameRef.current == null) return;
+    stop();
+    const { lat, lng } = prevFixRef.current;
+    shownRef.current = { lat, lng };
+    setShown({ lat, lng });
+  }, [focused]);
 
   // Al desmontar, ni un fotograma más.
   useEffect(() => stop, []);
@@ -224,9 +242,9 @@ export default function TrackingMap({
     const to = targetRef.current;
     if (!from?.lat || !to?.lat) return;
     const st = fetchRef.current;
-    if (st.inFlight) return;
     const now = Date.now();
     const sinceLast = now - st.lastAt;
+    if (st.inFlight && sinceLast < ROUTE_DEAD_MS) return;
     const current = routeRef.current;
     let due;
     if (!current) {
@@ -283,7 +301,13 @@ export default function TrackingMap({
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!hasDriver) return;
-    const timer = setInterval(() => setTick(n => n + 1), FRESHNESS_TICK_MS);
+    // El mismo tic reintenta la ruta: con el conductor parado no llegan
+    // posiciones nuevas y un primer intento fallido no se repetiría.
+    // (maybeFetchRoute solo lee refs, así que vale la de este render.)
+    const timer = setInterval(() => {
+      setTick(n => n + 1);
+      maybeFetchRoute();
+    }, FRESHNESS_TICK_MS);
     return () => clearInterval(timer);
   }, [hasDriver]);
 

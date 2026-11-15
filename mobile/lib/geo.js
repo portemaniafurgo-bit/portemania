@@ -13,12 +13,20 @@
  * punto del lote, fuera bueno o malo, y el mapa lo pintaba sin transición.
  */
 
-/** Precisión (radio en metros) a partir de la cual un fix se considera malo. */
-export const GOOD_ACCURACY_M = 50;
-/** Si todo es malo y lo último escrito tiene más de 30 s, se acepta hasta 150 m
+/** Precisión (radio en metros) a partir de la cual un fix se considera malo.
+ *  65 y no 50: en calles estrechas el GPS bueno ronda los 50-60 m. */
+export const GOOD_ACCURACY_M = 65;
+/** Si todo es malo y lo último escrito tiene más de 15 s, se acepta hasta 150 m
  *  para que el mapa del cliente no se congele (túnel, garaje, cañón urbano). */
 export const FALLBACK_ACCURACY_M = 150;
-export const STALE_AFTER_MS = 30_000;
+export const STALE_AFTER_MS = 15_000;
+/** Último recurso: con más de 90 s sin escribir nada, hasta 1 km. Mejor una
+ *  posición aproximada que una congelada (conductor aún con las opciones de
+ *  captura viejas a mitad de servicio, o dentro de un edificio). */
+export const LAST_RESORT_ACCURACY_M = 1000;
+export const LAST_RESORT_AFTER_MS = 90_000;
+/** Parado: con el conductor quieto, una escritura cada 20 s como mucho. */
+export const STILL_WRITE_MS = 20_000;
 /** Velocidad imposible para una furgoneta: un salto así es un rebote del GPS. */
 export const MAX_SPEED_KMH = 180;
 
@@ -52,14 +60,16 @@ export function normalizeFix(location) {
  *
  * - Descarta los que no son más nuevos que el último escrito.
  * - Descarta los saltos imposibles (> 180 km/h respecto al último escrito). A
- *   la distancia se le resta la precisión del fix, para no castigar un fix
- *   bueno que llega justo después de uno regular; y el tiempo tiene un suelo
- *   de 1 s para que dos marcas casi iguales no den velocidad infinita.
- * - De los buenos (≤ 50 m), el más reciente.
- * - Si no hay ninguno bueno y lo último escrito tiene más de 30 s (o no hay
+ *   la distancia se le restan las precisiones de los DOS fixes, para no
+ *   castigar un fix bueno que llega justo después de uno regular; y el tiempo
+ *   tiene un suelo de 1 s para que dos marcas casi iguales no den velocidad
+ *   infinita.
+ * - De los buenos (≤ 65 m), el más reciente.
+ * - Si no hay ninguno bueno y lo último escrito tiene más de 15 s (o no hay
  *   nada escrito), el de mejor precisión hasta 150 m.
+ * - Y si tiene más de 90 s, el de mejor precisión hasta 1 km.
  *
- * `last` es { lat, lng, ts } del último escrito (o null). `nowMs` es la hora
+ * `last` es { lat, lng, ts, acc } del último escrito (o null). `nowMs` es la hora
  * del dispositivo, para decidir si lo escrito ya está viejo.
  */
 export function pickFix(locations, last, nowMs) {
@@ -72,7 +82,8 @@ export function pickFix(locations, last, nowMs) {
     if (lastTs == null) return true;
     if (fix.ts <= lastTs) return false;
     const seconds = Math.max(1, (fix.ts - lastTs) / 1000);
-    const meters = Math.max(0, metersBetween(last, fix) - fix.acc);
+    const lastAcc = Number.isFinite(last.acc) ? last.acc : 0;
+    const meters = Math.max(0, metersBetween(last, fix) - fix.acc - lastAcc);
     return (meters / seconds) * 3.6 <= MAX_SPEED_KMH;
   });
 
@@ -81,12 +92,26 @@ export function pickFix(locations, last, nowMs) {
     return good.reduce((best, fix) => (fix.ts > best.ts ? fix : best));
   }
 
-  const stale = lastTs == null || nowMs - lastTs > STALE_AFTER_MS;
-  if (!stale) return null;
-  const usable = plausible.filter(fix => fix.acc <= FALLBACK_ACCURACY_M);
+  const silentMs = lastTs == null ? Infinity : nowMs - lastTs;
+  if (silentMs <= STALE_AFTER_MS) return null;
+  const limit = silentMs > LAST_RESORT_AFTER_MS ? LAST_RESORT_ACCURACY_M : FALLBACK_ACCURACY_M;
+  const usable = plausible.filter(fix => fix.acc <= limit);
   if (!usable.length) return null;
   return usable.reduce((best, fix) =>
     fix.acc < best.acc || (fix.acc === best.acc && fix.ts > best.ts) ? fix : best,
+  );
+}
+
+/**
+ * Conductor parado: el fix nuevo cae dentro del ruido del GPS respecto al
+ * último escrito (menos de 10 m o de su propia precisión) y hace menos de
+ * 20 s de aquel. No se escribe, y así la furgoneta no "repta" por la calle
+ * con el ruido; cada 20 s sí, para que la posición siga constando como viva.
+ */
+export function isStillRepeat(last, fix) {
+  if (!last || !fix || !Number.isFinite(last.ts) || !Number.isFinite(fix.ts)) return false;
+  return (
+    metersBetween(last, fix) < Math.max(10, fix.acc || 0) && fix.ts - last.ts < STILL_WRITE_MS
   );
 }
 

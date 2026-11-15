@@ -17,7 +17,7 @@ import { geocodeAlbacete } from "../../../lib/eta";
 import { setArrivalTarget, startTracking, stopTracking } from "../../../lib/tracking";
 import { ensureBackgroundLocationDisclosure } from "../../../lib/locationDisclosure";
 import TrackingMap from "../../../components/TrackingMap";
-import { pickFix } from "../../../lib/geo";
+import { isStillRepeat, pickFix } from "../../../lib/geo";
 import ChatBubbleButton from "../../../components/ChatBubbleButton";
 import { useDialog } from "../../../components/Dialog";
 import { uploadProofPhoto, uploadSignature } from "../../../lib/deliveryProof";
@@ -190,16 +190,17 @@ export default function TrabajoActivo() {
           }
         }).catch(() => {});
         // Misma calidad que lo que ve el cliente (lib/tracking.js): GPS de
-        // alta precisión, cada ~3 s o 10 m, y el mismo filtro de fixes malos,
-        // para que las dos pantallas pinten la furgoneta en la misma calle.
+        // alta precisión, cada ~3 s, y el mismo filtro de fixes malos, para
+        // que las dos pantallas pinten la furgoneta en la misma calle. Parado,
+        // el ruido del GPS no la mueve (isStillRepeat) y cada 20 s se refresca.
         subscription = await Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.High, timeInterval: 3000, distanceInterval: 10 },
+          { accuracy: Location.Accuracy.High, timeInterval: 3000, distanceInterval: 0 },
           pos => {
             if (!active) return;
             const fix = pickFix([pos], lastFixRef.current, Date.now());
-            if (!fix) return;
+            if (!fix || isStillRepeat(lastFixRef.current, fix)) return;
             const ts = Math.min(fix.ts, Date.now());
-            lastFixRef.current = { lat: fix.lat, lng: fix.lng, ts };
+            lastFixRef.current = { lat: fix.lat, lng: fix.lng, ts, acc: fix.acc };
             setMyPos({ lat: fix.lat, lng: fix.lng, updatedAt: new Date(ts).toISOString() });
           },
         );

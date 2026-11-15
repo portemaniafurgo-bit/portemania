@@ -48,11 +48,16 @@ export async function geocodeAlbacete(address) {
 
 export async function fetchRouteEta(from, to) {
   if (!from?.lat || !from?.lng || !to?.lat || !to?.lng) return null;
+  // React Native no pone tiempo límite a fetch: un servidor de demo colgado
+  // dejaría la petición abierta para siempre. A los 10 s se corta y va la
+  // estimación en línea recta (el catch de abajo).
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
   try {
     // overview=full + geojson: además de duración/distancia, la GEOMETRÍA de la
     // ruta para dibujarla en el mapa (estilo Uber).
     const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&alternatives=false`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) return straightLineEta(from, to);
     const data = await res.json();
     const route = data?.routes?.[0];
@@ -68,6 +73,8 @@ export async function fetchRouteEta(from, to) {
     };
   } catch {
     return straightLineEta(from, to);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

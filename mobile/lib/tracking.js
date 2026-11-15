@@ -2,7 +2,7 @@ import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
-import { metersBetween, pickFix } from "./geo";
+import { isStillRepeat, metersBetween, pickFix } from "./geo";
 
 /**
  * Posición del conductor en SEGUNDO PLANO. Es la funcionalidad que justifica la
@@ -27,7 +27,11 @@ const LAST_FIX_KEY = "driver_last_fix";
 // cuando llega una actualización, el seguimiento ya está arrancado con las
 // opciones viejas: al ver otra versión se le pasan las nuevas (startTracking).
 const OPTIONS_VERSION_KEY = "driver_tracking_options_v";
-const OPTIONS_VERSION = "2";
+const OPTIONS_VERSION = "3";
+// Última renovación forzada de la sesión. En AsyncStorage y no solo en
+// memoria: Android recrea a menudo el contexto JS sin interfaz y el límite de
+// una cada 2 min se reiniciaría con él.
+const FORCED_REFRESH_KEY = "driver_last_forced_refresh";
 
 /**
  * Opciones de captura.
@@ -37,8 +41,11 @@ const OPTIONS_VERSION = "2";
  *   de expo-location); solo cambian el intervalo y la distancia por defecto,
  *   que aquí se fijan a mano. Con `Balanced` (lo de antes) Android tiraba de
  *   wifi y antenas: posiciones a 50-100 m, en otra calle.
- * - Cada 4 s o 10 m: el cliente ve avanzar la furgoneta de verdad, también a
- *   120 km/h por la autovía (antes, cada 10 s, eran saltos de 300 m).
+ * - Cada 4 s, sin distancia mínima: el cliente ve avanzar la furgoneta de
+ *   verdad, también a 120 km/h por la autovía (antes, cada 10 s, eran saltos
+ *   de 300 m). Sin distancia mínima, un conductor parado sigue dando señal;
+ *   la tarea solo escribe una vez cada 20 s mientras no se mueva (ver
+ *   isStillRepeat en lib/geo.js), así consta como viva sin reptar.
  * - Gasta más batería, pero el seguimiento SOLO corre con un servicio en
  *   curso (se para al finalizar, cancelar o pasar a No disponible) y el
  *   conductor suele ir con el móvil cargando en el coche: compensa.
@@ -46,7 +53,7 @@ const OPTIONS_VERSION = "2";
 const CAPTURE_OPTIONS = {
   accuracy: Location.Accuracy.High,
   timeInterval: 4000,
-  distanceInterval: 10,
+  distanceInterval: 0,
   pausesUpdatesAutomatically: false,
   // Android exige una notificación persistente para el servicio en primer
   // plano; además le dice al conductor que está compartiendo su posición, que
@@ -60,14 +67,18 @@ const CAPTURE_OPTIONS = {
 
 let lastFixCache = null;
 
+// Una marca en el futuro (reloj del móvil cambiado) congelaría el mapa para
+// siempre: todo fix nuevo parecería "más viejo". Vale para la copia en
+// memoria y para la guardada.
+const plausibleStamp = fix => !!fix && Number.isFinite(fix.ts) && fix.ts <= Date.now() + 60_000;
+
 async function readLastFix() {
-  if (lastFixCache) return lastFixCache;
+  if (lastFixCache && plausibleStamp(lastFixCache)) return lastFixCache;
+  lastFixCache = null;
   try {
     const raw = await AsyncStorage.getItem(LAST_FIX_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
-    // Una marca en el futuro (reloj del móvil cambiado) congelaría el mapa
-    // para siempre: todo fix nuevo parecería "más viejo". Se ignora.
-    if (parsed && Number.isFinite(parsed.ts) && parsed.ts <= Date.now() + 60_000) {
+    if (plausibleStamp(parsed)) {
       lastFixCache = parsed;
       return parsed;
     }
@@ -136,6 +147,12 @@ export async function setArrivalTarget(orderId, target, phase) {
 
 let lastForcedRefreshAt = 0;
 
+async function readLastForcedRefresh() {
+  const stored = Number(await AsyncStorage.getItem(FORCED_REFRESH_KEY).catch(() => null)) || 0;
+  lastForcedRefreshAt = Math.max(lastForcedRefreshAt, stored);
+  return lastForcedRefreshAt;
+}
+
 /**
  * Promesa con tope de tiempo: resuelve `fallback` si tarda más de `ms`. Las
  * ejecuciones de la tarea van en fila, así que una petición colgada (cambio de
@@ -191,8 +208,9 @@ async function writeFix(profileId, fix) {
     (!error && !data?.length);
   // Como mucho una renovación forzada cada 2 min: si el fallo no es de sesión
   // (fila borrada, sin red), no se machaca al servidor de auth cada 4 s.
-  if (authProblem && Date.now() - lastForcedRefreshAt > 120_000) {
+  if (authProblem && Date.now() - (await readLastForcedRefresh()) > 120_000) {
     lastForcedRefreshAt = Date.now();
+    await AsyncStorage.setItem(FORCED_REFRESH_KEY, String(lastForcedRefreshAt)).catch(() => {});
     await withTimeout(supabase.auth.refreshSession().catch(() => {}), 8000);
     ({ data, error } = await update());
   }
@@ -211,10 +229,14 @@ async function handleLocations(locations) {
   const last = await readLastFix();
   const fix = pickFix(locations, last, Date.now());
   if (!fix) return;
+  // Parado: dentro del ruido del GPS y hace menos de 20 s de lo escrito. No se
+  // escribe ni se toca lo guardado, para que la cuenta de 20 s siga corriendo.
+  if (isStillRepeat(last, fix)) return;
   // El GPS puede ir unos segundos por delante del reloj del móvil: nunca se
   // escribe una hora futura, y siempre posterior a la anterior.
   const ts = Math.max(Math.min(fix.ts, Date.now()), (last?.ts || 0) + 1);
-  const accepted = { lat: fix.lat, lng: fix.lng, ts };
+  // La precisión se guarda para el filtro de saltos del siguiente lote.
+  const accepted = { lat: fix.lat, lng: fix.lng, ts, acc: fix.acc };
 
   if (!(await writeFix(profileId, accepted))) return;
   await saveLastFix(accepted);
@@ -226,21 +248,35 @@ async function handleLocations(locations) {
   }
 }
 
-// Una ejecución de la tarea a la vez: si Android entrega dos lotes seguidos,
-// el segundo espera al primero para no escribir posiciones desordenadas.
-let taskQueue = Promise.resolve();
+/**
+ * Cola de UNA sola tanda pendiente. Los lotes que Android entrega mientras se
+ * escribe se juntan, y el siguiente turno elige el mejor fix de todo lo
+ * acumulado: con mala cobertura no se escriben uno a uno fixes ya viejos
+ * antes de llegar a los frescos. Una sola escritura a la vez, en orden.
+ */
+let pendingLocations = [];
+let worker = null;
+
+async function drainPending() {
+  try {
+    while (pendingLocations.length) {
+      const batch = pendingLocations;
+      pendingLocations = [];
+      // Cada turno, como mucho 25 s (dos intentos de escritura, una
+      // renovación de sesión y el aviso de llegada caben de sobra). Nunca se
+      // lanza fuera: un error suelto no puede dejar al cliente sin furgoneta.
+      await withTimeout(handleLocations(batch), 25_000).catch(() => {});
+    }
+  } finally {
+    worker = null;
+  }
+}
 
 TaskManager.defineTask(TASK, ({ data, error }) => {
-  if (error || !data?.locations?.length) return Promise.resolve();
-  const locations = data.locations;
-  // Nunca se lanza fuera de la tarea: un error suelto aquí no puede dejar al
-  // cliente sin furgoneta el resto del viaje.
-  // Cada ejecución, como mucho 25 s (dos intentos de escritura, una
-  // renovación de sesión y el aviso de llegada caben de sobra).
-  taskQueue = taskQueue
-    .then(() => withTimeout(handleLocations(locations), 25_000))
-    .catch(() => {});
-  return taskQueue;
+  if (error || !data?.locations?.length) return worker || Promise.resolve();
+  pendingLocations = pendingLocations.concat(data.locations);
+  if (!worker) worker = drainPending();
+  return worker;
 });
 
 /**
