@@ -148,7 +148,9 @@ export async function setArrivalTarget(orderId, target, phase) {
 let lastForcedRefreshAt = 0;
 
 async function readLastForcedRefresh() {
-  const stored = Number(await AsyncStorage.getItem(FORCED_REFRESH_KEY).catch(() => null)) || 0;
+  let stored = Number(await AsyncStorage.getItem(FORCED_REFRESH_KEY).catch(() => null)) || 0;
+  // Un sello en el futuro (reloj del móvil corregido) no puede bloquear el refresco.
+  if (stored > Date.now()) stored = 0;
   lastForcedRefreshAt = Math.max(lastForcedRefreshAt, stored);
   return lastForcedRefreshAt;
 }

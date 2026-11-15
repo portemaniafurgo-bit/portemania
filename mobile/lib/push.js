@@ -215,6 +215,8 @@ export function usePushNotifications({ userId, role }) {
     if (role && pending.current) {
       const payload = pending.current;
       pending.current = null;
+      // Ya se abre aquí: que la rama de arranque en frío no la abra otra vez.
+      coldStartHandled.current = true;
       pendingTimer = setTimeout(() => open(payload.order_id, payload.mode), 0);
     }
 
