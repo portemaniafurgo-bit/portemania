@@ -50,21 +50,31 @@ function safeDecode(text) {
   }
 }
 
+// Únicos dominios de los que se acepta un enlace pegado.
+const INVITE_HOSTS = new Set(["clicyvoy.es", "www.clicyvoy.es", "clicyvoy.vercel.app"]);
+// "dominio[:puerto][/ruta?consulta#…]", con o sin http(s):// delante.
+const URL_LIKE = /^(?:https?:\/\/)?([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?([/?#][^\s]*)?$/i;
+
 /**
  * Código de invitación escrito o pegado por la persona: el código a secas
- * («laura-garcia»), el enlace del comercial (https://clicyvoy.es/comercial/
- * laura-garcia) o cualquier enlace con ?ref=laura-garcia. Devuelve el código
- * con forma válida o null.
+ * («laura-garcia») o un enlace de ClicyVoy (clicyvoy.es, www.clicyvoy.es o
+ * clicyvoy.vercel.app) con /comercial/<código> o ?ref=<código>. Cualquier otra
+ * cosa se trata como código a secas y tiene que cumplir la forma del servidor.
+ * Devuelve el código con forma válida o null.
  */
 export function parseInviteCode(input) {
   const raw = String(input || "").trim();
   if (!raw) return null;
-  let candidate = raw;
-  const path = raw.match(/\/comercial\/([^/?#\s]+)/i);
-  const ref = raw.match(/[?&]ref=([^&#\s]+)/i);
-  if (path) candidate = safeDecode(path[1]);
-  else if (ref) candidate = safeDecode(ref[1]);
-  return normalizeRefCode(candidate);
+  const url = raw.match(URL_LIKE);
+  if (url && INVITE_HOSTS.has(url[1].toLowerCase())) {
+    const rest = url[2] || "";
+    const path = rest.match(/^\/comercial\/([^/?#]+)/i);
+    if (path) return normalizeRefCode(safeDecode(path[1]));
+    const ref = rest.match(/[?&]ref=([^&#]+)/i);
+    if (ref) return normalizeRefCode(safeDecode(ref[1]));
+    return null;
+  }
+  return normalizeRefCode(raw);
 }
 
 /**
@@ -296,7 +306,10 @@ function toAction(data) {
 
 // Respuesta guardada en memoria para toda la sesión de la app: true/false SOLO
 // tras una lectura correcta. Un error no se guarda (se vuelve a probar).
+// settingsCache: undefined = no se sabe; null = fila ausente; objeto = ajustes
+// saneados.
 let installedCache = null;
+let settingsCache = undefined;
 let installedPending = null;
 
 /** true si la fila partner_program existe; null si no se ha podido saber. */
@@ -305,6 +318,7 @@ export async function checkProgramInstalled() {
   if (!installedPending) {
     installedPending = fetchProgramSettings()
       .then(settings => {
+        settingsCache = settings;
         installedCache = !!settings;
         return installedCache;
       })
@@ -314,6 +328,28 @@ export async function checkProgramInstalled() {
       });
   }
   return installedPending;
+}
+
+function isEnabledNow() {
+  return installedCache === true && settingsCache?.enabled === true;
+}
+
+/**
+ * true cuando el programa está instalado Y encendido (`enabled` saneado como
+ * en el servidor). Mientras no se sabe, o si la lectura falla, false.
+ */
+export function useProgramEnabled() {
+  const [enabled, setEnabled] = useState(isEnabledNow());
+  useEffect(() => {
+    let active = true;
+    checkProgramInstalled().then(() => {
+      if (active) setEnabled(isEnabledNow());
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  return enabled;
 }
 
 /**
@@ -445,40 +481,72 @@ export async function claimReferral(code) {
   }
 }
 
-const PENDING_KEY = "partner_ref_pending_v1";
+// Un código pendiente POR USUARIO: así nunca se toca (ni se borra) el de otra
+// cuenta que haya usado este móvil.
+const PENDING_PREFIX = "partner_ref_pending_v1:";
 const PENDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Guarda un código que no se pudo enviar, para reintentarlo al abrir la app. */
+function pendingKey(userId) {
+  return `${PENDING_PREFIX}${userId}`;
+}
+
+/** Guarda un código que no se pudo enviar, para reintentarlo más tarde. */
 export async function savePendingReferral(userId, code) {
   const valid = normalizeRefCode(code);
   if (!userId || !valid) return;
   try {
     await AsyncStorage.setItem(
-      PENDING_KEY,
-      JSON.stringify({ code: valid, userId, expires: Date.now() + PENDING_TTL_MS }),
+      pendingKey(userId),
+      JSON.stringify({ code: valid, expires: Date.now() + PENDING_TTL_MS }),
     );
   } catch {}
 }
 
-export async function clearPendingReferral() {
+/** Borra el código pendiente de ESTE usuario (solo el suyo). */
+export async function clearPendingReferral(userId) {
+  if (!userId) return;
   try {
-    await AsyncStorage.removeItem(PENDING_KEY);
+    await AsyncStorage.removeItem(pendingKey(userId));
   } catch {}
 }
 
-// Un intento por usuario y arranque de la app.
+// Usuarios con un intento en marcha (no se lanzan dos a la vez).
+const claimsInFlight = new Set();
+
+/**
+ * Envía el código de este usuario y, si hay respuesta definitiva, borra su
+ * pendiente. Devuelve "done", "retry" o "busy" (ya había un intento en
+ * marcha). Nunca lanza.
+ */
+export async function claimAndSettle(userId, code) {
+  if (!userId || !code) return "retry";
+  if (claimsInFlight.has(userId)) return "busy";
+  claimsInFlight.add(userId);
+  try {
+    const { result } = await claimReferral(code);
+    if (result === "done") await clearPendingReferral(userId);
+    return result;
+  } catch {
+    return "retry";
+  } finally {
+    claimsInFlight.delete(userId);
+  }
+}
+
+// Usuarios cuyo código guardado ya se ha intentado en este arranque.
 const retriedThisLaunch = new Set();
 
 /**
- * Al abrir la app con sesión: si quedó un código pendiente de ESTE usuario
- * (y no ha caducado), se reintenta una vez. Una respuesta definitiva lo borra;
- * otro fallo de red lo deja para el siguiente arranque. Silencioso: nunca lanza.
+ * Al abrir la app con sesión: si hay un código pendiente de ESTE usuario (y no
+ * ha caducado), se reintenta una vez por arranque. Solo cuenta como intentado
+ * cuando de verdad había un código suyo y se ha enviado. Una respuesta
+ * definitiva lo borra; otro fallo de red lo deja para el siguiente arranque.
+ * Silencioso: nunca lanza.
  */
 export async function retryPendingReferral(userId) {
   if (!userId || retriedThisLaunch.has(userId)) return;
-  retriedThisLaunch.add(userId);
   try {
-    const raw = await AsyncStorage.getItem(PENDING_KEY);
+    const raw = await AsyncStorage.getItem(pendingKey(userId));
     if (!raw) return;
     let pending = null;
     try {
@@ -486,13 +554,12 @@ export async function retryPendingReferral(userId) {
     } catch {}
     const code = normalizeRefCode(pending?.code);
     if (!code || !(Number(pending?.expires) > Date.now())) {
-      await clearPendingReferral();
+      await clearPendingReferral(userId);
       return;
     }
-    // De otra cuenta que usó este móvil: no se le atribuye a quien entra ahora.
-    if (pending.userId !== userId) return;
-    const { result } = await claimReferral(code);
-    if (result === "done") await clearPendingReferral();
+    if (retriedThisLaunch.has(userId)) return;
+    const result = await claimAndSettle(userId, code);
+    if (result !== "busy") retriedThisLaunch.add(userId);
   } catch {}
 }
 

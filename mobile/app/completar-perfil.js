@@ -4,16 +4,20 @@ import { useRouter } from "expo-router";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import {
+  claimAndSettle,
   claimReferral,
   clearPendingReferral,
   parseInviteCode,
+  reasonMessage,
   savePendingReferral,
-  useProgramInstalled,
+  useProgramEnabled,
 } from "../lib/partners";
 import { Button, Caption, ErrorText, Field, Heading, Screen } from "../components/ui";
 import { spacing } from "../theme";
 
 const CODE_NOT_FOUND = "No encontramos ese código. Revísalo o pulsa otra vez para seguir sin él.";
+// Rechazos definitivos que se explican una vez (con «pulsa otra vez»).
+const WARN_REASONS = new Set(["not_new", "has_orders", "already_referred", "own_link", "disabled"]);
 
 /**
  * Lo que Google no trae: el teléfono (y el nombre, si la cuenta no lo tenía).
@@ -23,16 +27,18 @@ const CODE_NOT_FOUND = "No encontramos ese código. Revísalo o pulsa otra vez p
  * es un extra: es cómo se resuelven los «no encuentro el portal».
  *
  * Opcional: el código de invitación de un comercial (ClicyVoy Partners), solo
- * si el programa está instalado. Se envía ANTES de guardar el teléfono: en
- * cuanto el teléfono se guarda, el guardia de `_layout.js` saca a la persona de
- * esta pantalla y ya no se podría avisar de un código que no existe. El aviso
- * no bloquea: un segundo toque sigue sin el código. Sin red (o sin respuesta en
- * 8 s) el código se guarda y se reintenta al abrir la app.
+ * si el programa está instalado y encendido. Se envía ANTES de guardar el
+ * teléfono: en cuanto el teléfono se guarda, el guardia de `_layout.js` saca a
+ * la persona de esta pantalla y ya no se podría avisar de un código que no
+ * existe o no vale. El aviso no bloquea: un segundo toque sigue sin el código.
+ * Sin red (o sin respuesta en 8 s) el código se guarda, se reintenta una vez
+ * más al guardar el perfil y, si tampoco, al abrir la app.
  */
 export default function CompletarPerfil() {
   const router = useRouter();
   const { user, isDriver } = useAuth();
-  const programInstalled = useProgramInstalled();
+  // El campo del código solo sale con el programa instalado Y encendido.
+  const programEnabled = useProgramEnabled();
   const [fullName, setFullName] = useState(user?.user_metadata?.full_name || "");
   const [phone, setPhone] = useState("");
   const [inviteText, setInviteText] = useState("");
@@ -47,32 +53,43 @@ export default function CompletarPerfil() {
   // Código ya resuelto (aceptado, rechazado o guardado para reintentar): si el
   // guardado del perfil falla, el reintento no lo vuelve a enviar.
   const settledCodeRef = useRef(null);
+  // Código que se quedó sin respuesta (sin red / 8 s): se vuelve a enviar una
+  // vez más, sin esperar, en cuanto el perfil se ha guardado.
+  const retryCodeRef = useRef(null);
+
+  /** Avisa una vez; el siguiente toque con el mismo texto sigue sin el código. */
+  const warnOnce = (text, message) => {
+    warnedRef.current = text;
+    setInviteHint(message);
+    return false;
+  };
 
   /** Envía el código si lo hay. true = seguir guardando; false = parar y avisar. */
   const handleInvite = async () => {
     const text = inviteText.trim();
-    if (!programInstalled || !text) return true;
+    if (!programEnabled || !text) return true;
     if (warnedRef.current === text) return true;
     const code = parseInviteCode(text);
-    if (!code) {
-      warnedRef.current = text;
-      setInviteHint(CODE_NOT_FOUND);
-      return false;
-    }
+    if (!code) return warnOnce(text, CODE_NOT_FOUND);
     if (settledCodeRef.current === code) return true;
     const { result, reason } = await claimReferral(code);
     if (result === "retry") {
       await savePendingReferral(user?.id, code);
       settledCodeRef.current = code;
+      retryCodeRef.current = code;
       return true;
     }
-    await clearPendingReferral();
-    if (reason === "unknown_code") {
-      warnedRef.current = text;
-      setInviteHint(CODE_NOT_FOUND);
-      return false;
-    }
+    retryCodeRef.current = null;
+    await clearPendingReferral(user?.id);
     settledCodeRef.current = code;
+    if (reason === "unknown_code") {
+      // Otro código distinto sí se enviará: este no se da por resuelto.
+      settledCodeRef.current = null;
+      return warnOnce(text, CODE_NOT_FOUND);
+    }
+    if (WARN_REASONS.has(reason)) {
+      return warnOnce(text, `${reasonMessage(reason)} Pulsa otra vez para continuar.`);
+    }
     return true;
   };
 
@@ -108,6 +125,14 @@ export default function CompletarPerfil() {
         data: { full_name: fullName.trim(), phone: cleanPhone },
       });
       if (err) throw err;
+      // El código que se quedó sin respuesta se reintenta ya, sin esperar: si
+      // llega una respuesta definitiva se borra el pendiente; si no, queda para
+      // el siguiente arranque.
+      const retryCode = retryCodeRef.current;
+      if (retryCode && user?.id) {
+        retryCodeRef.current = null;
+        claimAndSettle(user.id, retryCode).catch(() => {});
+      }
       router.replace(isDriver ? "/(conductor)/ofertas" : "/(cliente)/pedir");
     } catch (err) {
       setError("No se pudieron guardar los datos: " + (err.message || "error de conexión"));
@@ -141,7 +166,7 @@ export default function CompletarPerfil() {
           keyboardType="phone-pad"
           inputMode="tel"
         />
-        {programInstalled ? (
+        {programEnabled ? (
           <Field
             label="¿Te ha invitado alguien? Código de invitación"
             value={inviteText}

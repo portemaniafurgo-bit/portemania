@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Pressable, Share, StyleSheet, Text, TurboModuleRegistry, View } from "react-native";
 import { Button, Caption } from "../ui";
 import { useDialog } from "../Dialog";
 import PayoutDataCard from "./PayoutDataCard";
@@ -202,15 +202,18 @@ function LinkCard({ slug, name }) {
     }
   };
 
-  // El portapapeles de React Native está en desuso y puede faltar en el
-  // móvil: se pide al pulsar, dentro de un try, y si falla se comparte.
+  // La app no lleva librería de portapapeles: se usa el módulo nativo
+  // «Clipboard» de React Native si el binario lo trae (get devuelve null si
+  // no, sin lanzar). Si falta o falla, se comparte el enlace.
   const copy = async () => {
     if (busy.current) return;
     let ok = false;
     try {
-      const clip = require("react-native").Clipboard;
-      clip.setString(link);
-      ok = true;
+      const clip = TurboModuleRegistry.get("Clipboard");
+      if (clip && typeof clip.setString === "function") {
+        clip.setString(link);
+        ok = true;
+      }
     } catch {}
     if (ok) {
       setCopied(true);

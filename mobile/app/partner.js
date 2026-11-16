@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -66,23 +74,37 @@ export default function PartnerScreen() {
     };
   }, []);
 
+  // Recarga pedida mientras otra estaba en marcha (p. ej. guardar el IBAN
+  // durante un «tirar para recargar»): se hace UNA más al terminar, nunca se
+  // pierde ni se encadenan varias.
+  const queuedRef = useRef(false);
+
   /** Lee todo otra vez. `pull` = gesto de tirar (enseña el indicador arriba). */
   const reload = useCallback(async ({ pull = false, initial = false } = {}) => {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
     if (pull) setRefreshing(true);
+    if (loadingRef.current) {
+      queuedRef.current = true;
+      return;
+    }
+    loadingRef.current = true;
     // Un reintento tras un error vuelve a «cargando»; con datos en pantalla se
     // dejan a la vista mientras se recargan.
     if (!pull && !initial) setState(prev => (prev.status === "error" ? { status: "loading" } : prev));
-    const next = await loadState();
-    loadingRef.current = false;
-    if (!mountedRef.current) return;
-    setRefreshing(false);
-    setState(prev =>
-      // Un fallo de red al recargar no borra el panel que ya se veía.
-      next.status === "error" && prev.status === "partner" ? prev : next,
-    );
-    setReloadKey(k => k + 1);
+    try {
+      do {
+        queuedRef.current = false;
+        const next = await loadState();
+        if (!mountedRef.current) return;
+        setState(prev =>
+          // Un fallo de red al recargar no borra el panel que ya se veía.
+          next.status === "error" && prev.status === "partner" ? prev : next,
+        );
+        setReloadKey(k => k + 1);
+      } while (queuedRef.current);
+    } finally {
+      loadingRef.current = false;
+      if (mountedRef.current) setRefreshing(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -94,6 +116,11 @@ export default function PartnerScreen() {
   const goBack = () => {
     if (leavingRef.current) return;
     leavingRef.current = true;
+    // Se rearma solo: si la navegación no llegara a salir, el botón no se
+    // queda muerto.
+    setTimeout(() => {
+      leavingRef.current = false;
+    }, 800);
     if (router.canGoBack()) router.back();
     else router.replace(mode === "driver" ? "/(conductor)/ofertas" : "/(cliente)/pedir");
   };
@@ -131,27 +158,34 @@ export default function PartnerScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
-      <ScrollView
+      {/* Formularios de alta y de datos de cobro: el mismo patrón que el chat
+          (en Android la ventana ya se encoge sola con el teclado). */}
+      <KeyboardAvoidingView
         style={{ flex: 1 }}
-        contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => reload({ pull: true })}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
-          />
-        }
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <View style={styles.header}>
-          <Pressable onPress={goBack} hitSlop={12} accessibilityLabel="Volver">
-            <Ionicons name="chevron-back" size={26} color={colors.foreground} />
-          </Pressable>
-          <Heading style={{ flex: 1 }}>Gana con ClicyVoy</Heading>
-        </View>
-        {content}
-      </ScrollView>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => reload({ pull: true })}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
+        >
+          <View style={styles.header}>
+            <Pressable onPress={goBack} hitSlop={12} accessibilityLabel="Volver">
+              <Ionicons name="chevron-back" size={26} color={colors.foreground} />
+            </Pressable>
+            <Heading style={{ flex: 1 }}>Gana con ClicyVoy</Heading>
+          </View>
+          {content}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

@@ -135,9 +135,6 @@ function RootNavigation() {
     // El chat vive fuera de las pestañas, en el stack raíz: es suyo y no hay
     // que devolverlo a su grupo (con sesión ya iniciada, claro).
     if (group === "chat") return;
-    // «Gana con ClicyVoy» (comerciales): igual que el chat, una pantalla del
-    // stack raíz que sirve a las dos caras.
-    if (group === "partner") return;
 
     // Registro con Google: la cuenta llega sin teléfono, y sin teléfono el
     // conductor y el cliente no pueden llamarse. Se pide UNA vez y de ahí a la
@@ -150,6 +147,11 @@ function RootNavigation() {
       router.replace(mode === "driver" ? "/(conductor)/ofertas" : "/(cliente)/pedir");
       return;
     }
+
+    // «Gana con ClicyVoy» (comerciales): como el chat, una pantalla del stack
+    // raíz que sirve a las dos caras. Va DESPUÉS del teléfono: sin él, un
+    // enlace clicyvoy://partner no puede saltarse «Un último dato».
+    if (group === "partner") return;
 
     // Redirigir SIEMPRE que no se esté ya en el grupo correcto — incluido el
     // arranque en la raíz (group undefined): no redirigir ahí dejaba al usuario
