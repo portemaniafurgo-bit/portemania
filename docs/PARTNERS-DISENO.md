@@ -5,8 +5,10 @@ conductores y clientes); la cartera es para siempre; 5 % del precio en el primer
 servicio entregado de cada cliente y 2 % en los siguientes (sin propina),
 porcentajes editables por el admin; efectivo cuenta igual; toda comisión espera
 15 días desde la entrega antes de poder cobrarse; cobro mínimo 20 €, una
-solicitud al mes; el admin aprueba y paga por transferencia; el comercial solo ve
-nombre de pila y nº de servicios de sus clientes.
+solicitud al mes; el admin aprueba y paga por transferencia; de sus clientes el
+comercial ve el nombre de pila, el nº de servicios y el importe y porcentaje de
+cada comisión (con eso se puede deducir el precio de un servicio); nunca el
+apellido, los datos de contacto ni las direcciones.
 
 ## Base de datos — migraciones `0028_partners.sql` y `0029_proteger_campos_pedido.sql` (construidas, sin aplicar)
 (La 0027 es `stripe_connect`, ya aplicada en producción aunque no esté en esta rama.)
@@ -20,6 +22,13 @@ pedido copiados; instrucciones en su cabecera).
 Trigger nuevo `trg_protect_order_core_fields` (BEFORE UPDATE, corre antes que
 `trg_protect_order_payment_fields` y `trg_stamp_final_price`). Servidor, Edge
 Functions, RPC security definer y staff pasan libres. Para el resto:
+- un conductor verificado AJENO (ni dueño ni asignado) sobre un pedido
+  pendiente solo puede aceptarlo: de su update se aplican status, driver_id,
+  driver_name y accepted_at; todo lo demás vuelve a como estaba (también las
+  columnas que se añadan en el futuro);
+- proposed_price: solo el dueño, con el pedido pendiente y sin conductor, entre
+  max(5 €, 60 % del precio) y max(500 €, 5 × precio); fuera de límites, error;
+  aceptado el pedido, fijo;
 - congelados: created_by_id, created_by, estimated_price, price_breakdown y las
   entradas del precio (service_type, vehicle_type, needs_help, plantas,
   ascensores, zonas, extra_hours, items_count, package_weight, stops);
@@ -27,7 +36,11 @@ Functions, RPC security definer y staff pasan libres. Para el resto:
 - driver_id: solo nadie → yo (aceptar, conductor verificado, pedido pendiente)
   o yo → nadie (cancelación del conductor);
 - estado: a 'delivered' solo el conductor asignado y desde 'picked_up'; salir de
-  'delivered' prohibido. Ambos con error claro; lo demás se deshace en silencio.
+  'delivered' prohibido. Ambos con error claro, igual que un cambio de
+  conductor rechazado que venga junto con un cambio de estado; lo demás se
+  deshace en silencio.
+- Aplicar con `set lock_timeout = '3s';` antes. Marcha atrás y aviso (no
+  deshacerla con la 0028 en producción) en la cabecera del fichero.
 
 ### 0028 — tablas
 RLS activado, **solo lectura** por políticas; toda escritura por RPC security
@@ -48,17 +61,19 @@ definer o trigger; anon sin ningún permiso.
   **"Disponible" no se guarda**: status 'pending', available_at <= now() y el
   pedido sigue entregado y **pagado**; si no está pagado se muestra
   'awaiting_payment'. 'held' = retenida para el admin.
-  flags: same_driver, cash, price_above_quote, partner_blocked,
-  program_disabled, order_undelivered, order_deleted, admin_reversed.
+  flags: same_driver, cash, price_above_quote, high_amount, cash_high,
+  partner_blocked, program_disabled, order_undelivered, order_deleted,
+  admin_reversed.
 - `partner_payouts`: id, partner_id, amount, status ('requested' | 'paid' |
   'rejected'), requested_at, resolved_at, resolved_by (on delete set null),
   note, holder, iban (copia). Select: el propio comercial o **admin**. Índice
   único parcial: como mucho una 'requested' por comercial.
 - `app_settings.partner_program` (solo si falta): `{enabled: true, first_pct: 5,
   repeat_pct: 2, hold_days: 15, min_payout: 20, payout_interval_days: 30,
-  claim_window_days: 30, hold_same_driver: true, max_price_quote_ratio: 2}`. El
-  admin lo edita directamente. Cada valor ilegible o fuera de rango cae al de
-  por defecto; un `enabled` ilegible o la fila ausente = programa apagado;
+  claim_window_days: 30, hold_same_driver: true, max_price_quote_ratio: 2,
+  max_auto_base: 300, max_auto_cash_base: 150}`. El admin lo edita
+  directamente. Cada valor ilegible o fuera de rango cae al de por defecto; los
+  días con decimales se truncan (15,5 → 15); un `enabled` ilegible o la fila ausente = programa apagado;
   `hold_same_driver_cash` se acepta como nombre antiguo.
 
 ### 0028 — reglas
@@ -70,12 +85,15 @@ definer o trigger; anon sin ningún permiso.
   - 'first' si es el servicio más antiguo (por sello de entrega del servidor) de
     los vivos del cliente y no hay ya otro 'first' vivo; si no, 'repeat';
   - base = coalesce(final_price, estimated_price) − línea
-    `pending_cancellation` (que nunca resta en negativo); propina fuera;
+    `pending_cancellation` si la hubiera (defensa: el set_request_price
+    vigente, el de la 0026, ya no la escribe; nunca resta en negativo); propina
+    fuera;
     amount = round(base × pct / 100, 2); si da 0, nada;
   - retenida ('held') si el conductor es el propio comercial (same_driver,
     además cash si es efectivo), si la base supera max_price_quote_ratio veces
     el presupuesto de compute_quote (price_above_quote; sin compute_quote se
-    salta la comprobación), si el comercial está bloqueado o sin usuario
+    salta la comprobación), si la base supera max_auto_base (high_amount) o,
+    en efectivo/Bizum, max_auto_cash_base (cash_high), si el comercial está bloqueado o sin usuario
     (partner_blocked) o si el programa está apagado (program_disabled);
   - available_at = now() del servidor + hold_days.
   Al dejar de estar entregado: pending/held → 'reversed'; requested/paid → se
@@ -91,8 +109,11 @@ definer o trigger; anon sin ningún permiso.
   already_referred, own_link, has_orders, not_new; repetir con el mismo
   comercial devuelve ok), `partner_public(slug)` (anon; desconocido, bloqueado y
   apagado responden igual: `{first_name: null, active: false}`),
-  `partner_dashboard()`, `partner_clients()`, `partner_commission_list(límite)`
-  (sin precio del pedido, fechas sin hora), `partner_request_payout()`
+  `partner_dashboard()`, `partner_clients()` (nombre de pila, fecha de alta sin
+  hora, nº de servicios y comisión), `partner_commission_list(límite)` (fechas
+  sin hora; trae importe y porcentaje de cada comisión, así que el precio de un
+  servicio se puede deducir; lo que el comercial no ve nunca es el apellido del
+  cliente, sus datos de contacto ni las direcciones), `partner_request_payout()`
   (bloquea al comercial con FOR NO KEY UPDATE; exige activo, IBAN, ninguna
   abierta, 30 días desde la última pedida/pagada y ≥ mínimo; mueve exactamente
   las comisiones disponibles sumadas).

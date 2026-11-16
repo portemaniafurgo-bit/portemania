@@ -124,7 +124,7 @@ create table if not exists public.partner_commissions (
 comment on table public.partner_commissions is
   'Una comisión por pedido entregado de un cliente atribuido. status: pending (disponible si available_at <= now() Y el pedido sigue entregado y pagado), held (retenida para revisión del admin), requested, paid, reversed.';
 comment on column public.partner_commissions.flags is
-  'Avisos para el admin: same_driver (el conductor era el propio comercial), cash, price_above_quote (precio muy por encima del presupuesto), partner_blocked, program_disabled, order_undelivered (dejó de estar entregado con la comisión ya pedida o pagada), order_deleted, admin_reversed (anulada por el admin: no revive nunca).';
+  'Avisos para el admin: same_driver (el conductor era el propio comercial), cash, price_above_quote (precio muy por encima del presupuesto), high_amount (base por encima de max_auto_base), cash_high (efectivo/Bizum por encima de max_auto_cash_base), partner_blocked, program_disabled, order_undelivered (dejó de estar entregado con la comisión ya pedida o pagada), order_deleted, admin_reversed (anulada por el admin: no revive nunca).';
 comment on column public.partner_commissions.available_at is
   'Fecha desde la que se puede cobrar: hora del SERVIDOR al entregar + hold_days. Nunca delivery_time (lo escribe el conductor).';
 
@@ -193,7 +193,9 @@ insert into public.app_settings (key, value) values ('partner_program', '{
   "payout_interval_days": 30,
   "claim_window_days": 30,
   "hold_same_driver": true,
-  "max_price_quote_ratio": 2
+  "max_price_quote_ratio": 2,
+  "max_auto_base": 300,
+  "max_auto_cash_base": 150
 }'::jsonb)
 on conflict (key) do nothing;
 
@@ -215,11 +217,13 @@ as $$
 declare
   v_defaults jsonb := '{"enabled": true, "first_pct": 5, "repeat_pct": 2, "hold_days": 15,
     "min_payout": 20, "payout_interval_days": 30, "claim_window_days": 30,
-    "hold_same_driver": true, "max_price_quote_ratio": 2}'::jsonb;
+    "hold_same_driver": true, "max_price_quote_ratio": 2,
+    "max_auto_base": 300, "max_auto_cash_base": 150}'::jsonb;
   -- clave: [mínimo, máximo]
   v_ranges jsonb := '{"first_pct": [0, 50], "repeat_pct": [0, 50], "hold_days": [0, 365],
     "min_payout": [0, 100000], "payout_interval_days": [0, 365],
-    "claim_window_days": [0, 3650], "max_price_quote_ratio": [1, 100]}'::jsonb;
+    "claim_window_days": [0, 3650], "max_price_quote_ratio": [1, 100],
+    "max_auto_base": [0, 100000], "max_auto_cash_base": [0, 100000]}'::jsonb;
   v_value jsonb;
   v_out jsonb;
   v_key text;
@@ -257,6 +261,10 @@ begin
     v_text := btrim(coalesce(v_value->>v_key, ''));
     if v_text ~ '^-?[0-9]+(\.[0-9]+)?$' then
       v_num := v_text::numeric;
+      -- Los días son enteros: 15.5 se queda en 15 (nunca un error).
+      if v_key in ('hold_days', 'payout_interval_days', 'claim_window_days') then
+        v_num := trunc(v_num);
+      end if;
       if v_num between (v_bounds->>0)::numeric and (v_bounds->>1)::numeric then
         v_out := v_out || jsonb_build_object(v_key, v_num);
       end if;
@@ -406,9 +414,11 @@ begin
 
       v_settings := public.partner_program_settings();
 
-      -- Base: precio final (o estimado) sin la penalización de una cancelación
-      -- anterior cobrada en este pedido (línea 'pending_cancellation', 0020).
-      -- La propina va aparte (tip_amount): no se suma.
+      -- Base: precio final (o estimado). La propina va aparte (tip_amount): no
+      -- se suma. Defensa que no estorba: si el desglose trae una línea
+      -- 'pending_cancellation' (la 0020 la escribía; el set_request_price
+      -- vigente en producción, el de la 0026, ya NO), se resta: esa
+      -- penalización es de ClicyVoy, no del servicio.
       v_penalty := 0;
       if jsonb_typeof(new.price_breakdown) = 'array' then
         select greatest(coalesce(sum((l->>'amount')::numeric), 0), 0) into v_penalty
@@ -464,6 +474,18 @@ begin
         v_status := 'held';
       end if;
 
+      -- Importes altos en absoluto (el presupuesto no detecta un pedido que ya
+      -- nació inflado: horas extra, paradas…): retenida para el admin.
+      if v_base > coalesce((v_settings->>'max_auto_base')::numeric, 300) then
+        v_flags := v_flags || array['high_amount'];
+        v_status := 'held';
+      end if;
+      if new.payment_method in ('cash', 'bizum')
+         and v_base > coalesce((v_settings->>'max_auto_cash_base')::numeric, 150) then
+        v_flags := v_flags || array['cash_high'];
+        v_status := 'held';
+      end if;
+
       -- Comercial bloqueado (o sin usuario) o programa apagado: se crea igual,
       -- retenida, para que el siguiente servicio del cliente no cuente como
       -- 'first' por error. El admin decide.
@@ -479,7 +501,7 @@ begin
       select coalesce(array_agg(distinct f order by f), '{}') into v_flags from unnest(v_flags) f;
 
       -- Hora del servidor, nunca delivery_time.
-      v_available_at := now() + make_interval(days => coalesce((v_settings->>'hold_days')::int, 15));
+      v_available_at := now() + make_interval(days => coalesce(trunc((v_settings->>'hold_days')::numeric)::int, 15));
 
       if v_existing.id is null then
         insert into public.partner_commissions (
@@ -738,7 +760,7 @@ begin
   -- recrear, la cuenta no.
   select created_at into v_profile_created from auth.users where id = v_uid;
   if v_profile_created is null
-     or v_profile_created < now() - make_interval(days => coalesce((v_settings->>'claim_window_days')::int, 30)) then
+     or v_profile_created < now() - make_interval(days => coalesce(trunc((v_settings->>'claim_window_days')::numeric)::int, 30)) then
     return jsonb_build_object('ok', false, 'reason', 'not_new');
   end if;
 
@@ -845,7 +867,7 @@ begin
     from public.partner_payouts
    where partner_id = v_partner.id and status in ('requested', 'paid');
   if v_last_counted is not null then
-    v_next := v_last_counted + make_interval(days => coalesce((v_settings->>'payout_interval_days')::int, 30));
+    v_next := v_last_counted + make_interval(days => coalesce(trunc((v_settings->>'payout_interval_days')::numeric)::int, 30));
   end if;
 
   select exists (select 1 from public.partner_payouts
@@ -910,7 +932,7 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
            'n', base.n,
            'first_name', public.partner_first_name(pr.full_name),
-           'referred_at', base.created_date,
+           'referred_at', to_char(base.created_date at time zone 'Europe/Madrid', 'YYYY-MM-DD'),
            'services', (select count(*) from public.transport_requests t
                          where t.created_by_id = base.client_user_id
                            and t.status = 'delivered'),
@@ -1020,7 +1042,7 @@ begin
     from public.partner_payouts
    where partner_id = v_partner.id and status in ('requested', 'paid');
   if v_last is not null then
-    v_next := v_last + make_interval(days => coalesce((v_settings->>'payout_interval_days')::int, 30));
+    v_next := v_last + make_interval(days => coalesce(trunc((v_settings->>'payout_interval_days')::numeric)::int, 30));
     if v_next > now() then
       return jsonb_build_object('ok', false, 'reason', 'too_soon', 'next_request_at', v_next);
     end if;
@@ -1098,6 +1120,8 @@ begin
                                     where c.partner_id = p.id and 'order_undelivered' = any (c.flags)),
              'order_deleted', (select count(*) from public.partner_commissions c
                                 where c.partner_id = p.id and 'order_deleted' = any (c.flags)),
+             'high_amount', (select count(*) from public.partner_commissions c
+                              where c.partner_id = p.id and ('high_amount' = any (c.flags) or 'cash_high' = any (c.flags))),
              'price_above_quote', (select count(*) from public.partner_commissions c
                                     where c.partner_id = p.id and 'price_above_quote' = any (c.flags)),
              'admin_reversed', (select count(*) from public.partner_commissions c

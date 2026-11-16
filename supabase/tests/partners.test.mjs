@@ -169,10 +169,14 @@ await suExec(`
   create table public.transport_requests (
     id uuid primary key default gen_random_uuid(),
     created_date timestamptz not null default now(),
+    updated_date timestamptz not null default now(),
     created_by text,
     created_by_id uuid,
     status text not null default 'pending',
     client_name text,
+    origin_address text,
+    destination_address text,
+    notes text,
     estimated_price numeric,
     final_price numeric,
     price_breakdown jsonb not null default '[]'::jsonb,
@@ -286,7 +290,17 @@ await suExec(`
   create policy transport_requests_delete on public.transport_requests for delete
     using (public.is_admin());
 
-  -- ===== Triggers REALES (cuerpos de la 0027 y la 0010) =====
+  -- ===== Triggers REALES (cuerpos de la 0001, 0027 y 0010) =====
+  create or replace function public.set_updated_date()
+  returns trigger language plpgsql as $$
+  begin
+    new.updated_date := now();
+    return new;
+  end;
+  $$;
+  create trigger set_updated_date before update on public.transport_requests
+    for each row execute function public.set_updated_date();
+
   create or replace function public.protect_order_payment_fields()
   returns trigger language plpgsql security invoker set search_path = public as $$
   begin
@@ -356,11 +370,11 @@ for (const [name, text] of [['0029', sql0029], ['0028', sql0028]]) {
     process.exit(1);
   }
 }
-check('orden de triggers BEFORE: core < payment < stamp_final_price < zz_stamp',
+check('orden de triggers BEFORE: set_updated_date < core < payment < stamp_final_price < zz_stamp',
   JSON.stringify((await su(`select tgname from pg_trigger where tgrelid = 'public.transport_requests'::regclass
-    and not tgisinternal and tgname in ('trg_protect_order_core_fields','trg_protect_order_payment_fields','trg_stamp_final_price','zz_stamp_delivered_at')
+    and not tgisinternal and tgname in ('set_updated_date','trg_protect_order_core_fields','trg_protect_order_payment_fields','trg_stamp_final_price','zz_stamp_delivered_at')
     order by tgname`)).rows.map((r) => r.tgname)) ===
-  JSON.stringify(['trg_protect_order_core_fields', 'trg_protect_order_payment_fields', 'trg_stamp_final_price', 'zz_stamp_delivered_at']));
+  JSON.stringify(['set_updated_date', 'trg_protect_order_core_fields', 'trg_protect_order_payment_fields', 'trg_stamp_final_price', 'zz_stamp_delivered_at']));
 
 // Usuarios y perfiles. daysOld = antigüedad de la CUENTA; profileDaysOld, la del perfil.
 async function addUser(id, email, fullName, role = 'client', daysOld = 0, profileDaysOld = daysOld) {
@@ -415,7 +429,8 @@ const dropSettingKeys = (keys) =>
   check('ajustes partner_program creados con los valores del brief',
     s && s.enabled === true && s.first_pct === 5 && s.repeat_pct === 2 && s.hold_days === 15 &&
     s.min_payout === 20 && s.payout_interval_days === 30 && s.claim_window_days === 30 &&
-    s.hold_same_driver === true && s.max_price_quote_ratio === 2 && !('hold_same_driver_cash' in s), s);
+    s.hold_same_driver === true && s.max_price_quote_ratio === 2 && s.max_auto_base === 300 &&
+    s.max_auto_cash_base === 150 && !('hold_same_driver_cash' in s), s);
 }
 
 // ============================================================
@@ -509,6 +524,64 @@ markWarnings();
   await su(`update public.transport_requests set created_by_id = $2, status = 'delivered' where id = $1`, [o, U.c2]);
   e = await errorOf(as(U.staff, `update public.transport_requests set status = 'delivered' where id = $1`, [oa]));
   check('0029: el staff puede entregar desde cualquier estado', e === null && (await order(oa)).status === 'delivered', e);
+
+  // ----- D1: un conductor verificado AJENO sobre un pedido pendiente -----
+  const mk = async (fields) => (await su(
+    `insert into public.transport_requests (created_by_id, status, estimated_price, proposed_price, payment_method, origin_address, destination_address, notes, client_name, updated_date)
+     values ($1, 'pending', $2, $3, 'card', 'Calle A 1', 'Calle B 2', 'Frágil', 'Carlos', now() - interval '1 hour') returning id`,
+    [U.c2, fields.estimated ?? 80, fields.proposed ?? null])).rows[0].id;
+  const t1 = await mk({ proposed: 60 });
+  const before1 = await order(t1);
+  e = await errorOf(as(U.drv2, `update public.transport_requests
+      set proposed_price = 5000, payment_method = 'cash', origin_address = 'Otra', destination_address = 'Otra',
+          notes = 'cambiado', client_name = 'X', driver_name = 'Dora', accepted_at = now()
+    where id = $1`, [t1]));
+  r = await order(t1);
+  check('D1: un conductor ajeno no cambia proposed_price, forma de pago, direcciones, notas ni nombre',
+    e === null && num(r.proposed_price) === 60 && r.payment_method === 'card' && r.origin_address === 'Calle A 1' &&
+    r.destination_address === 'Calle B 2' && r.notes === 'Frágil' && r.client_name === 'Carlos', { e, r });
+  check('D1: sin aceptar, tampoco escribe driver_name ni accepted_at', r.driver_name === null && r.accepted_at === null, r);
+  check('D1: updated_date se sigue actualizando', new Date(r.updated_date) > new Date(before1.updated_date), [before1.updated_date, r.updated_date]);
+  e = await errorOf(as(U.drv2, `update public.transport_requests
+      set status = 'accepted', driver_id = $2, driver_name = 'Dora', accepted_at = now(), proposed_price = 5000, notes = 'x'
+    where id = $1 and status = 'pending'`, [t1, U.drv2]));
+  r = await order(t1);
+  check('D1: el conductor ajeno sí puede aceptar (y solo eso)',
+    e === null && r.status === 'accepted' && r.driver_id === U.drv2 && r.driver_name === 'Dora' && r.accepted_at !== null &&
+    num(r.proposed_price) === 60 && r.notes === 'Frágil', { e, r });
+
+  // ----- D1: el dueño sube o baja su oferta dentro de límites -----
+  const t2 = await mk({ estimated: 80 });
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = 60 where id = $1`, [t2]));
+  check('D1: el dueño ofrece 60 € sobre 80 € (dentro de límites)', e === null && num((await order(t2)).proposed_price) === 60, e);
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = 40 where id = $1`, [t2]));
+  check('D1: por debajo del 60 % → error', e !== null && /demasiado baja/.test(e) && num((await order(t2)).proposed_price) === 60, e);
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = 4 where id = $1`, [t2]));
+  check('D1: por debajo de 5 € → error', e !== null && /mínima es 5/.test(e), e);
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = 450 where id = $1`, [t2]));
+  check('D1: hasta 500 € vale aunque sea más de 5 veces (80 × 5 = 400)', e === null && num((await order(t2)).proposed_price) === 450, e);
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = 501 where id = $1`, [t2]));
+  check('D1: por encima de max(500, 5 × precio) → error', e !== null && /demasiado alta/.test(e), e);
+  const t3 = await mk({ estimated: 200 });
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = 900 where id = $1`, [t3]));
+  check('D1: con precio 200 € el techo es 1000 € (900 vale)', e === null && num((await order(t3)).proposed_price) === 900, e);
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = null where id = $1`, [t3]));
+  check('D1: el dueño puede retirar su oferta (null)', e === null && (await order(t3)).proposed_price === null, e);
+  await as(U.drv, `update public.transport_requests set status = 'accepted', driver_id = $2, driver_name = 'Dani', accepted_at = now()
+                    where id = $1 and status = 'pending'`, [t2, U.drv]);
+  e = await errorOf(as(U.c2, `update public.transport_requests set proposed_price = 70 where id = $1`, [t2]));
+  check('D1: aceptado el pedido, la oferta queda fija', e === null && num((await order(t2)).proposed_price) === 450, e);
+  await as(U.drv, `update public.transport_requests set proposed_price = 10 where id = $1`, [t2]);
+  check('D1: el conductor asignado tampoco la cambia', num((await order(t2)).proposed_price) === 450);
+
+  // ----- D4: cambio de conductor rechazado junto con cambio de estado → error -----
+  const t4 = await mk({});
+  e = await errorOf(as(U.c2, `update public.transport_requests set status = 'accepted', driver_id = $2 where id = $1`, [t4, U.c2]));
+  r = await order(t4);
+  check('D4: el cliente que se pone de conductor y cambia el estado recibe un error', e !== null && /No puedes cambiar el conductor/.test(e) && r.status === 'pending' && r.driver_id === null, { e, r });
+  e = await errorOf(as(U.drv, `update public.transport_requests set status = 'in_transit', driver_id = $2 where id = $1`, [t2, U.drv2]));
+  r = await order(t2);
+  check('D4: el conductor que pasa el pedido a otro cambiando el estado recibe un error', e !== null && /No puedes cambiar el conductor/.test(e) && r.status === 'accepted' && r.driver_id === U.drv, { e, r });
 
   check('0029: sin advertencias', newWarnings().length === 0, newWarnings().map((w) => w.message));
 }
@@ -820,6 +893,46 @@ const ORD = {};
   await su(`update public.transport_requests set payment_status = 'paid' where id = $1`, [ORD.UNPAID]);
   const db3 = await rpc(U.p2, 'partner_dashboard');
   check('al pagarse el pedido, pasa a disponible', near(db3.totals.available, 2) && near(db3.totals.awaiting_payment, 0), db3.totals);
+
+  // ----- D2: topes absolutos -----
+  markWarnings();
+  const deliver = async (opts) => { const id = await newOrder(U.c6, opts); await setStatus(id, 'delivered'); return commissionOf(id); };
+  c = await deliver({ estimated: 400 });
+  check('D2: base 400 € con tarjeta (> 300) → retenida high_amount', c && c.status === 'held' && c.flags.includes('high_amount') && !c.flags.includes('cash_high'), c);
+  c = await deliver({ estimated: 300 });
+  check('D2: base 300 € justos con tarjeta → normal', c && c.status === 'pending' && c.flags.length === 0, c);
+  c = await deliver({ estimated: 200, method: 'cash' });
+  check('D2: efectivo 200 € (> 150) → retenida cash_high', c && c.status === 'held' && c.flags.includes('cash_high') && !c.flags.includes('high_amount'), c);
+  c = await deliver({ estimated: 160, method: 'bizum' });
+  check('D2: Bizum 160 € → retenida cash_high', c && c.status === 'held' && c.flags.includes('cash_high'), c);
+  c = await deliver({ estimated: 150, method: 'cash' });
+  check('D2: efectivo 150 € justos → normal', c && c.status === 'pending' && c.flags.length === 0, c);
+  c = await deliver({ estimated: 400, method: 'cash' });
+  check('D2: efectivo 400 € → las dos marcas', c && c.status === 'held' && c.flags.includes('cash_high') && c.flags.includes('high_amount'), c);
+  await setSetting({ max_auto_base: 1000, max_auto_cash_base: 'mucho' });
+  c = await deliver({ estimated: 400 });
+  check('D2: con max_auto_base = 1000, 400 € con tarjeta → normal', c && c.status === 'pending', c);
+  c = await deliver({ estimated: 200, method: 'cash' });
+  check('D2: max_auto_cash_base ilegible → vuelve a 150 (200 € en efectivo retenida)', c && c.status === 'held' && c.flags.includes('cash_high'), c);
+  await setSetting({ max_auto_base: 300, max_auto_cash_base: 150 });
+  const lstD2 = await rpc(U.admin, 'partner_admin_list');
+  check('D2: la lista del admin cuenta los importes altos', lstD2.find((x) => x.slug === 'bea').flags.high_amount >= 5, lstD2.find((x) => x.slug === 'bea').flags);
+
+  // ----- D3: ajustes de días con decimales -----
+  await setSetting({ hold_days: 15.5, payout_interval_days: '30.9', claim_window_days: 30.0 });
+  const d3 = await rpc(U.p2, 'partner_dashboard');
+  check('D3: días con decimales se truncan (15,5 → 15; "30.9" → 30)', d3.settings.hold_days === 15 && d3.settings.payout_interval_days === 30, d3.settings);
+  const o3 = await newOrder(U.c6, { estimated: 100 });
+  const e3 = await errorOf(setStatus(o3, 'delivered'));
+  c = await commissionOf(o3);
+  const days3 = (await su(`select extract(epoch from (available_at - now())) / 86400 as d from public.partner_commissions where request_id = $1`, [o3])).rows[0]?.d;
+  check('D3: con hold_days 15.5 la comisión se crea a 15 días, sin error', e3 === null && c && num(days3) > 14.99 && num(days3) <= 15.0001, { e3, days3 });
+  const cr3 = await rpc(U.c5, 'partner_claim_referral', ['no-existe']);
+  check('D3: claim_window_days decimal no rompe la atribución', cr3.reason === 'unknown_code', cr3);
+  const rp3 = await rpc(U.p2, 'partner_request_payout');
+  check('D3: payout_interval_days decimal no rompe la solicitud', rp3.ok === false && rp3.reason === 'no_payout_data', rp3);
+  await setSetting({ hold_days: 15, payout_interval_days: 30, claim_window_days: 30 });
+  check('D2/D3: sin advertencias', newWarnings().length === 0, newWarnings().map((w) => w.message));
 }
 
 // ---------- RLS de las tablas de Partners ----------
@@ -873,7 +986,8 @@ const ORD = {};
   const carla = cl.find((x) => x.first_name === 'Carla');
   check('cartera: solo nombre de pila', !!carla && !JSON.stringify(cl).includes('Gómez'), cl);
   check('cartera: cliente sin nombre sale como "Cliente"', cl.some((x) => x.first_name === 'Cliente'), cl);
-  check('cartera: sin ids, emails ni teléfonos', !JSON.stringify(cl).includes(U.c1) && !JSON.stringify(cl).includes('@'), cl);
+  check('D6: cartera con fecha de alta sin hora (AAAA-MM-DD)', cl.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.referred_at)), cl.map((x) => x.referred_at));
+  check('cartera: sin ids, emails ni teléfonos',!JSON.stringify(cl).includes(U.c1) && !JSON.stringify(cl).includes('@'), cl);
   check('cartera: servicios entregados de Carla (7)', carla && carla.services === 7, carla);
   check('cartera: comisión viva de Carla = 12 €', carla && near(carla.commission, 12), carla);
 
@@ -906,8 +1020,12 @@ let payout1;
   r = await rpc(U.c1, 'partner_request_payout');
   check('cobro: quien no es comercial (not_partner)', r.reason === 'not_partner', r);
 
+  // F es un servicio grande a propósito: se sube el tope automático solo para
+  // él (los topes se prueban en su propio bloque).
+  await setSetting({ max_auto_base: 5000 });
   ORD.F = await newOrder(U.c1, { estimated: 1000 });
   await setStatus(ORD.F, 'delivered');
+  await setSetting({ max_auto_base: 300 });
   ORD.G = await newOrder(U.c1, { estimated: 100 });
   await setStatus(ORD.G, 'delivered');
   // U: entregado, pasada la espera, pero sin pagar → no entra
@@ -1021,6 +1139,11 @@ let payout1;
   await su(`update public.partner_commissions set available_at = now() - interval '1 minute', status = 'pending' where request_id = $1`, [ORD.D]);
   r = await rpc(U.p1, 'partner_request_payout');
   check('cobro: segunda solicitud dentro de 30 días (too_soon)', r.reason === 'too_soon' && r.next_request_at, r);
+  await setSetting({ payout_interval_days: 30.9 });
+  const eInt = await errorOf(rpc(U.p1, 'partner_request_payout'));
+  const dInt = await rpc(U.p1, 'partner_dashboard');
+  check('D3: payout_interval_days 30.9 no rompe la solicitud ni el panel', eInt === null && dInt.ok === true && dInt.next_request_at, { eInt });
+  await setSetting({ payout_interval_days: 30 });
   await su(`update public.partner_payouts set requested_at = now() - interval '31 days' where id = $1`, [payout2]);
   r = await rpc(U.p1, 'partner_request_payout');
   check('cobro: pasados 30 días el plazo se cumple (y vuelve a mirar el mínimo)', r.reason === 'below_minimum' && near(r.available, 4), r);
