@@ -1,53 +1,59 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { adminFetchProgramRow, adminSaveProgram } from "@/lib/partners";
+import {
+  adminFetchProgramRow, adminSaveProgram, friendlyActionError, friendlyError, normalizeProgram,
+  PROGRAM_RANGES,
+} from "@/lib/partners";
 import { ErrorBox, LoadingBox, Section } from "@/components/partners/ui";
 
 /**
- * Campos de app_settings.partner_program. Rangos = los que acepta la base de
- * datos (partner_program_settings ignora lo que quede fuera). `int`: se lee
- * como número entero (un decimal rompería el cálculo de fechas). `fallback`:
- * el valor que usa la base de datos cuando la clave falta en la fila.
+ * Campos de app_settings.partner_program. Rangos y valores por defecto = los
+ * del servidor (PROGRAM_RANGES / PROGRAM_DEFAULTS, que replican
+ * partner_program_settings). `int`: se lee como número entero (un decimal
+ * rompería el cálculo de fechas).
  */
+const field = (key, label, step, int, hint) => ({
+  key, label, step, int, hint,
+  min: PROGRAM_RANGES[key][0],
+  max: PROGRAM_RANGES[key][1],
+});
+
 const NUMBER_FIELDS = [
-  { key: "first_pct", label: "Primer servicio de cada cliente (%)", min: 0, max: 50, step: "0.5", int: false, fallback: 5 },
-  { key: "repeat_pct", label: "Servicios siguientes (%)", min: 0, max: 50, step: "0.5", int: false, fallback: 2 },
-  { key: "hold_days", label: "Días de espera antes de poder cobrar", min: 0, max: 365, step: "1", int: true, fallback: 15 },
-  { key: "min_payout", label: "Cobro mínimo (€)", min: 0, max: 100000, step: "1", int: false, fallback: 20 },
-  { key: "payout_interval_days", label: "Días entre solicitudes de cobro", min: 0, max: 365, step: "1", int: true, fallback: 30 },
-  { key: "claim_window_days", label: "Días para usar el enlace tras crear la cuenta", min: 0, max: 3650, step: "1", int: true, fallback: 30 },
-  { key: "max_price_quote_ratio", label: "Retener si el precio supera el presupuesto (veces)", min: 1, max: 100, step: "0.5", int: false, fallback: 2 },
+  field("first_pct", "Primer servicio de cada cliente (%)", "0.5", false),
+  field("repeat_pct", "Servicios siguientes (%)", "0.5", false),
+  field("hold_days", "Días de espera antes de poder cobrar", "1", true),
+  field("min_payout", "Cobro mínimo (€)", "1", false),
+  field("payout_interval_days", "Días entre solicitudes de cobro", "1", true),
+  field("claim_window_days", "Días para usar el enlace tras crear la cuenta", "1", true),
+  field("max_price_quote_ratio", "Retener si el precio supera el presupuesto (veces)", "0.5", false),
+  field("max_auto_base", "Importe máximo sin revisión (€)", "1", false,
+    "Las comisiones de servicios por encima de este importe quedan retenidas para tu revisión."),
+  field("max_auto_cash_base", "Importe máximo en efectivo o Bizum sin revisión (€)", "1", false,
+    "Las comisiones de servicios en efectivo o Bizum por encima de este importe quedan retenidas para tu revisión."),
 ];
 
 // hold_same_driver se llamaba hold_same_driver_cash: se lee cualquiera de los
-// dos y se guarda solo el nombre nuevo.
+// dos (normalizeProgram) y se guarda solo el nombre nuevo.
 const BOOL_FIELDS = [
-  { key: "enabled", label: "Programa activo", hint: "Apagado: no se captan clientes nuevos y las comisiones de nuevos servicios quedan retenidas para tu revisión. Lo ya disponible se puede cobrar.", fallback: false },
-  { key: "hold_same_driver", legacy: "hold_same_driver_cash", label: "Retener si el conductor es el propio comercial", hint: "La comisión queda retenida hasta que la liberes tú.", fallback: true },
+  { key: "enabled", label: "Programa activo", hint: "Apagado: no se captan clientes nuevos y las comisiones de nuevos servicios quedan retenidas para tu revisión. Lo ya disponible se puede cobrar." },
+  { key: "hold_same_driver", legacy: "hold_same_driver_cash", label: "Retener si el conductor es el propio comercial", hint: "La comisión queda retenida hasta que la liberes tú." },
 ];
-
-function readBool(current, f) {
-  const v = current[f.key] ?? (f.legacy ? current[f.legacy] : undefined);
-  if (v === true || v === "true") return true;
-  if (v === false || v === "false") return false;
-  return f.fallback;
-}
 
 export default function AdminProgramSettings() {
   const q = useQuery({ queryKey: ["admin-partner-program"], queryFn: adminFetchProgramRow });
 
   if (q.isLoading) return <LoadingBox />;
-  if (q.isError) return <ErrorBox text={`No se han podido cargar los ajustes. ${q.error?.message || ""}`} onRetry={q.refetch} />;
+  if (q.isError) return <ErrorBox text={friendlyError(q.error, "los ajustes")} onRetry={q.refetch} />;
   if (q.data === null) {
     return (
-      <ErrorBox text="No existe la fila de ajustes del programa (partner_program). Hay que aplicar la migración 0028 antes de editarla." />
+      <ErrorBox text="El programa de comerciales todavía no está instalado en la base de datos: no hay ajustes que editar." />
     );
   }
   // El formulario se siembra una vez; `current` (lo guardado) se usa al guardar
@@ -57,16 +63,21 @@ export default function AdminProgramSettings() {
 
 function SettingsForm({ current }) {
   const queryClient = useQueryClient();
+  // Se siembra con lo que de verdad usa el servidor: sin "enabled" = activo,
+  // "true"/"false" en texto se leen como sí/no y lo ilegible, su valor por defecto.
   const [form, setForm] = useState(() => {
+    const eff = normalizeProgram(current) || {};
     const out = {};
-    for (const f of NUMBER_FIELDS) out[f.key] = current[f.key] ?? f.fallback;
-    for (const f of BOOL_FIELDS) out[f.key] = readBool(current, f);
+    for (const f of NUMBER_FIELDS) out[f.key] = eff[f.key];
+    for (const f of BOOL_FIELDS) out[f.key] = eff[f.key] === true;
     return out;
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
+  const savingRef = useRef(false); // guarda síncrona contra doble clic
 
   const save = async () => {
+    if (savingRef.current) return;
     const clean = {};
     for (const f of NUMBER_FIELDS) {
       const raw = form[f.key];
@@ -82,6 +93,7 @@ function SettingsForm({ current }) {
     }
     for (const f of BOOL_FIELDS) clean[f.key] = form[f.key] === true;
 
+    savingRef.current = true;
     setSaving(true);
     setMessage(null);
     try {
@@ -90,8 +102,9 @@ function SettingsForm({ current }) {
       queryClient.invalidateQueries({ queryKey: ["admin-partner-program"] });
       queryClient.invalidateQueries({ queryKey: ["partner-program"] });
     } catch (err) {
-      setMessage({ ok: false, text: err.message || "No se pudo guardar" });
+      setMessage({ ok: false, text: friendlyActionError(err) });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -135,6 +148,7 @@ function SettingsForm({ current }) {
                 }}
                 className="rounded-xl"
               />
+              {f.hint && <p className="text-xs text-muted-foreground">{f.hint}</p>}
             </div>
           ))}
         </div>

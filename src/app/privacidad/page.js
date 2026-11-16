@@ -48,7 +48,7 @@ export default function PrivacidadPage() {
           <li>Clientes atribuidos, comisiones generadas y solicitudes de cobro</li>
         </ul>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Si crea su cuenta a través del enlace de un comercial, guardamos qué comercial le invitó. Ese comercial solo ve su nombre de pila, la fecha de alta, el número de servicios entregados y la comisión que generan; nunca su apellido, contacto, direcciones ni pedidos. Hasta que inicia sesión, el código de invitación se guarda en el almacenamiento local de su navegador (ver la Política de Cookies).
+          Si crea su cuenta a través del enlace de un comercial, guardamos qué comercial le invitó. Ese comercial ve su nombre de pila, la fecha de alta y el número de servicios que ha hecho, y de cada comisión que le genera, la fecha, el porcentaje y el importe (con los que se puede deducir el precio de ese servicio); nunca su apellido, sus datos de contacto ni sus direcciones. Hasta que inicia sesión, el código de invitación se guarda en el almacenamiento local de su navegador (ver la Política de Cookies).
         </p>
       </section>
 

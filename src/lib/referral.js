@@ -12,13 +12,35 @@
 
 export const REFERRAL_KEY = "clicyvoy_ref_v1";
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Misma forma que exige el servidor: 3–30 de minúsculas, cifras y guiones, con
+// al menos 3 letras o cifras seguidas.
 const SLUG_RE = /^[a-z0-9-]{3,30}$/;
+const SLUG_CORE = /[a-z0-9]{3}/;
 
 /** Normaliza y valida la forma del código. Devuelve el código o null. */
 export function normalizeRefCode(value) {
   if (typeof value !== "string") return null;
   const code = value.trim().toLowerCase();
-  return SLUG_RE.test(code) ? code : null;
+  return SLUG_RE.test(code) && SLUG_CORE.test(code) ? code : null;
+}
+
+/**
+ * Páginas en las que se acepta un ?ref=: las de entrada (portada, enlace del
+ * comercial, registro, acceso de clientes y pedir). En el resto se ignora.
+ */
+export function acceptsRefOn(pathname) {
+  const p = String(pathname || "");
+  return (
+    p === "/" ||
+    p.startsWith("/comercial/") ||
+    p === "/register" ||
+    p === "/login-clientes" ||
+    p === "/solicitar" ||
+    p === "/new-request" ||
+    // Vuelta del login con Google sin pedido en curso (lleva ?ref= por si el
+    // navegador bloquea el almacenamiento).
+    p === "/dashboard"
+  );
 }
 
 function storages() {
@@ -76,10 +98,11 @@ export function clearRefCode() {
   }
 }
 
-/** Código presente en la URL actual (?ref=), validado, o null. */
+/** Código presente en la URL actual (?ref=), validado y en una página de entrada, o null. */
 export function readUrlRefCode() {
   if (typeof window === "undefined") return null;
   try {
+    if (!acceptsRefOn(window.location.pathname)) return null;
     return normalizeRefCode(new URLSearchParams(window.location.search).get("ref"));
   } catch {
     return null;

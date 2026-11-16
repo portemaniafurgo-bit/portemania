@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import QRCode from "qrcode";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { downloadBlob } from "@/lib/partners";
 
 /** Camino SVG con un cuadrado por módulo oscuro (margen de 4 módulos). */
 function buildQr(text) {
@@ -30,14 +31,7 @@ export default function PartnerQr({ value, fileName = "qr-clicyvoy.svg" }) {
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${qr.total} ${qr.total}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${qr.d}" fill="#000"/></svg>`;
 
-  const download = () => {
-    const blob = new Blob([svg], { type: "image/svg+xml" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
+  const download = () => downloadBlob(fileName, new Blob([svg], { type: "image/svg+xml" }));
 
   return (
     <div className="flex flex-col items-center gap-2">

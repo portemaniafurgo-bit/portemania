@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Handshake, Euro, Wallet, Hourglass, ShieldAlert, Send, CheckCircle2,
@@ -207,10 +207,13 @@ function LinkCard({ slug, name }) {
 function RequestPayoutCard({ d, onDone }) {
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false); // guarda síncrona contra doble clic
   const available = d.totals?.available || 0;
   const block = d.request_block;
 
   const send = async () => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     try {
       const res = await requestPayout();
@@ -225,6 +228,7 @@ function RequestPayoutCard({ d, onDone }) {
     } catch {
       toast({ title: "No se ha podido solicitar", description: "Revisa tu conexión e inténtalo de nuevo.", variant: "destructive" });
     } finally {
+      sendingRef.current = false;
       setSending(false);
       setOpen(false);
       onDone();

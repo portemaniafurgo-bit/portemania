@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Handshake, Loader2, Percent, Clock, Banknote, Users } from "lucide-react";
@@ -15,7 +15,7 @@ import {
   partnerLinkLabel,
   reasonMessage,
   slugify,
-  SLUG_RE,
+  isValidSlug,
 } from "@/lib/partners";
 import { LoadingBox, ErrorBox, Section } from "@/components/partners/ui";
 
@@ -35,6 +35,7 @@ export default function PartnerActivate({ defaultName, onActivated }) {
   }
 
   const s = program.data;
+  // s ya viene saneado como en el servidor (sin "enabled" = encendido).
   if (!s || s.enabled !== true) {
     return (
       <div className="space-y-6">
@@ -64,7 +65,7 @@ export default function PartnerActivate({ defaultName, onActivated }) {
           pagamos por transferencia.
         </Rule>
         <Rule icon={Users} title="Tu cartera">
-          Ves el nombre de pila de tus clientes y cuántos servicios han hecho. Nada más.
+          De cada cliente ves su nombre de pila, la fecha de alta y cuántos servicios ha hecho; de cada comisión, la fecha, el porcentaje y el importe (con los que se puede deducir el precio de ese servicio). Nunca apellidos, contacto ni direcciones.
         </Rule>
       </div>
 
@@ -107,6 +108,7 @@ function ActivateForm({ defaultName, onActivated }) {
   const [slugTouched, setSlugTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const savingRef = useRef(false); // guarda síncrona contra doble clic
 
   const onName = (value) => {
     setName(value);
@@ -127,10 +129,12 @@ function ActivateForm({ defaultName, onActivated }) {
       setError(reasonMessage("bad_name"));
       return;
     }
-    if (!SLUG_RE.test(slug)) {
+    if (!isValidSlug(slug)) {
       setError(reasonMessage("bad_slug"));
       return;
     }
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError("");
     try {
@@ -143,6 +147,7 @@ function ActivateForm({ defaultName, onActivated }) {
     } catch {
       setError(reasonMessage("unknown"));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -177,7 +182,7 @@ function ActivateForm({ defaultName, onActivated }) {
           <p className="text-xs text-muted-foreground">
             Tu enlace será{" "}
             <span className="font-medium text-foreground break-all">{partnerLinkLabel(slug)}</span>
-            . Minúsculas, números y guiones; no se puede cambiar después.
+            . Minúsculas, números y guiones, con al menos 3 letras o números seguidos; no se puede cambiar después.
           </p>
         </div>
 

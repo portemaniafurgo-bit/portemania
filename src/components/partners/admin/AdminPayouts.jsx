@@ -8,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/use-toast";
 import {
   adminListPayouts, adminResolvePayout, downloadCsv, formatDate, formatEuro,
+  friendlyActionError, friendlyError,
 } from "@/lib/partners";
 import { EmptyBox, ErrorBox, LoadingBox, PayoutStatusBadge } from "@/components/partners/ui";
 import ConfirmAction from "@/components/partners/admin/ConfirmAction";
@@ -64,7 +65,7 @@ export default function AdminPayouts() {
             toast({ title: act === "paid" ? "Marcado como pagado" : "Solicitud rechazada" });
           }
         } catch (err) {
-          toast({ title: "Error", description: err.message, variant: "destructive" });
+          toast({ title: "No se ha podido", description: friendlyActionError(err), variant: "destructive" });
         }
         refresh();
         return true;
@@ -75,7 +76,7 @@ export default function AdminPayouts() {
     const rows = q.data || [];
     downloadCsv(`cobros-comerciales-${filter}-${formatDate(new Date(), "yyyy-MM-dd")}.csv`, [
       ["Comercial", "Enlace", "Email", "Importe", "Estado", "Solicitado", "Resuelto", "Titular", "IBAN",
-        "Comisiones", "% en efectivo", "Conductor = comercial", "Pedido no entregado o borrado", "Nota"],
+        "Comisiones", "% del importe que viene de servicios en efectivo", "Conductor = comercial", "Pedido no entregado o borrado", "Nota"],
       ...rows.map((p) => [
         p.display_name, p.slug, p.email || "", Number(p.amount).toFixed(2).replace(".", ","), p.status,
         formatDate(p.requested_at, "yyyy-MM-dd HH:mm"), p.resolved_at ? formatDate(p.resolved_at, "yyyy-MM-dd HH:mm") : "",
@@ -114,7 +115,7 @@ export default function AdminPayouts() {
       {q.isLoading ? (
         <LoadingBox />
       ) : q.isError ? (
-        <ErrorBox text={`No se han podido cargar las solicitudes. ${q.error?.message || ""}`} onRetry={q.refetch} />
+        <ErrorBox text={friendlyError(q.error, "las solicitudes")} onRetry={q.refetch} />
       ) : q.data.length === 0 ? (
         <EmptyBox text="No hay solicitudes en esta lista." />
       ) : (
@@ -151,7 +152,7 @@ export default function AdminPayouts() {
                   {p.resolved_at && ` · resuelto ${formatDate(p.resolved_at)}`}
                 </p>
                 <p className="text-muted-foreground">
-                  {p.commissions} comisiones · {String(p.cash_share_pct ?? 0).replace(".", ",")} % de servicios en efectivo
+                  {p.commissions} comisiones · {String(p.cash_share_pct ?? 0).replace(".", ",")} % del importe que viene de servicios en efectivo
                 </p>
               </div>
 

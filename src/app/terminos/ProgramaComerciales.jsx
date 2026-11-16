@@ -23,13 +23,14 @@ export default function ProgramaComerciales() {
     <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
       <li>
         Cualquier persona con cuenta puede activar un perfil de comercial y compartir su enlace
-        personal. Se le atribuyen los clientes que crean su cuenta con ese enlace y no habían hecho
-        ningún pedido antes; cada cliente se atribuye a un único comercial.
+        personal. Se le atribuyen las personas que llegan a través de ese enlace y tienen una cuenta
+        nueva, sin pedidos anteriores; cada cliente se atribuye a un único comercial.
       </li>
       <li>
         El comercial recibe {pct}. La base es el precio del servicio sin propina ni penalizaciones
-        de cancelaciones anteriores. Un servicio cancelado o no entregado no genera comisión, y si
-        deja de estar entregado su comisión se anula.
+        de cancelaciones anteriores. Un servicio cancelado o no entregado no genera comisión. Si
+        un servicio deja de constar como entregado antes de que su comisión se haya solicitado o
+        pagado, la comisión se anula; si ocurre después, ClicyVoy la revisa.
       </li>
       <li>
         Cada comisión puede cobrarse cuando el servicio está entregado y pagado y han pasado {hold}
@@ -40,12 +41,14 @@ export default function ProgramaComerciales() {
       <li>
         ClicyVoy puede retener, revisar o anular comisiones y bloquear perfiles ante indicios de
         fraude o uso indebido (por ejemplo, servicios ficticios, en los que el propio comercial es
-        el conductor o con un precio muy por encima del presupuesto) y rechazar solicitudes de cobro que no se ajusten a estas condiciones.
+        el conductor, de importe alto o con un precio muy por encima del presupuesto) y rechazar
+        solicitudes de cobro que no se ajusten a estas condiciones.
       </li>
       <li>
-        El comercial solo ve el nombre de pila de sus clientes, la fecha de alta, el número de
-        servicios y la comisión generada. No puede presentarse como empleado ni representante de
-        ClicyVoy.
+        De cada cliente, el comercial ve su nombre de pila, la fecha de alta y el número de
+        servicios; de cada comisión, la fecha, el porcentaje y el importe (con los que se puede
+        deducir el precio de ese servicio). Nunca ve apellidos, datos de contacto ni direcciones.
+        No puede presentarse como empleado ni representante de ClicyVoy.
       </li>
       <li>
         El comercial actúa por cuenta propia y es responsable de sus obligaciones fiscales y, en su

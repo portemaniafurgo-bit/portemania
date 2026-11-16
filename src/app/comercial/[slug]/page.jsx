@@ -18,7 +18,20 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+// Misma forma que exige el servidor.
 const SLUG_RE = /^[a-z0-9-]{3,30}$/;
+const SLUG_CORE = /[a-z0-9]{3}/;
+
+// Nombres que podrían hacer pasar al comercial por ClicyVoy: con ellos se
+// enseña la bienvenida genérica, sin nombre.
+const RESERVED_NAMES = new Set(["clicyvoy", "soporte", "admin", "administracion", "ayuda", "oficial"]);
+
+function displayFirstName(name) {
+  const n = String(name || "").trim();
+  if (!n) return null;
+  const plain = n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return RESERVED_NAMES.has(plain) ? null : n;
+}
 
 async function loadPartner(slug) {
   try {
@@ -34,13 +47,14 @@ async function loadPartner(slug) {
 export default async function ComercialPage({ params }) {
   const { slug: raw } = await params;
   const slug = String(raw || "").toLowerCase();
-  const partner = SLUG_RE.test(slug) ? await loadPartner(slug) : null;
+  const partner =
+    SLUG_RE.test(slug) && SLUG_CORE.test(slug) ? await loadPartner(slug) : null;
 
   // Fuera de cualquier try: redirect() funciona lanzando una excepción.
   if (!partner) redirect("/");
 
   const ref = encodeURIComponent(slug);
-  const quien = partner.firstName || "un amigo";
+  const quien = displayFirstName(partner.firstName);
 
   return (
     <div className="min-h-screen bg-background flex flex-col items-center justify-center px-6">
@@ -49,7 +63,7 @@ export default async function ComercialPage({ params }) {
         <div className="flex flex-col items-center gap-3 text-center">
           <Logo size="large" />
           <h1 className="text-2xl font-display font-bold text-foreground mt-2">
-            Te invita {quien}
+            {quien ? `Te invita ${quien}` : "Te han invitado a ClicyVoy"}
           </h1>
           <p className="text-sm text-muted-foreground">
             Portes, mini mudanzas y envíos en Albacete con precio cerrado. Pide tu

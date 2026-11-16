@@ -2,6 +2,7 @@
 
 import { supabase } from "@/lib/entities";
 import { SITE_URL } from "@/lib/blog";
+import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
@@ -15,7 +16,76 @@ import { es } from "date-fns/locale";
  */
 
 export const PROGRAM_KEY = "partner_program";
-export const SLUG_RE = /^[a-z0-9-]{3,30}$/;
+// Misma regla que el servidor: 3–30 de minúsculas, cifras y guiones, con al
+// menos 3 letras o cifras seguidas.
+const SLUG_SHAPE = /^[a-z0-9-]{3,30}$/;
+const SLUG_CORE = /[a-z0-9]{3}/;
+export function isValidSlug(slug) {
+  return typeof slug === "string" && SLUG_SHAPE.test(slug) && SLUG_CORE.test(slug);
+}
+
+/**
+ * Valores por defecto de partner_program_settings() en el servidor (migración
+ * 0028): se usan SOLO cuando una clave falta o es ilegible, igual que allí.
+ */
+export const PROGRAM_DEFAULTS = {
+  enabled: true,
+  first_pct: 5,
+  repeat_pct: 2,
+  hold_days: 15,
+  min_payout: 20,
+  payout_interval_days: 30,
+  claim_window_days: 30,
+  hold_same_driver: true,
+  max_price_quote_ratio: 2,
+  max_auto_base: 300,
+  max_auto_cash_base: 150,
+};
+
+// clave: [mínimo, máximo], los del servidor.
+export const PROGRAM_RANGES = {
+  first_pct: [0, 50],
+  repeat_pct: [0, 50],
+  hold_days: [0, 365],
+  min_payout: [0, 100000],
+  payout_interval_days: [0, 365],
+  claim_window_days: [0, 3650],
+  max_price_quote_ratio: [1, 100],
+  max_auto_base: [0, 100000],
+  max_auto_cash_base: [0, 100000],
+};
+
+/** Sí/no como lo lee el servidor: booleano o el texto "true"/"false". */
+export function readProgramBool(value, fallback) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (v === "true") return true;
+    if (v === "false") return false;
+  }
+  return fallback;
+}
+
+/**
+ * Ajustes saneados igual que partner_program_settings(): fila ausente o que no
+ * es un objeto = null (programa apagado). "enabled" ausente = encendido;
+ * ilegible = apagado. Números fuera de rango o ilegibles = valor por defecto.
+ */
+export function normalizeProgram(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const out = { ...PROGRAM_DEFAULTS };
+  if ("enabled" in value) out.enabled = readProgramBool(value.enabled, false);
+  const hold = value.hold_same_driver ?? value.hold_same_driver_cash;
+  if (hold !== undefined && hold !== null) out.hold_same_driver = readProgramBool(hold, true);
+  for (const [key, [min, max]] of Object.entries(PROGRAM_RANGES)) {
+    const text = String(value[key] ?? "").trim();
+    if (/^-?[0-9]+(\.[0-9]+)?$/.test(text)) {
+      const n = Number(text);
+      if (n >= min && n <= max) out[key] = n;
+    }
+  }
+  return out;
+}
 
 // ------------------------------------------------------------
 // Textos
@@ -32,7 +102,7 @@ export function formatDate(value, pattern = "d MMM yyyy") {
     // "AAAA-MM-DD" (fecha sin hora): se lee como ese día en hora local, no
     // como medianoche UTC (que en otro huso caería el día anterior).
     const date =
-      typeof value === "string" && /^d{4}-d{2}-d{2}$/.test(value)
+      typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
         ? new Date(`${value}T12:00:00`)
         : new Date(value);
     return format(date, pattern, { locale: es });
@@ -61,7 +131,7 @@ export function partnerLinkLabel(slug) {
 export function slugify(text) {
   return String(text || "")
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
@@ -81,7 +151,7 @@ export function reasonMessage(reason, extra = {}) {
     case "bad_name":
       return "Escribe un nombre de entre 2 y 60 caracteres.";
     case "bad_slug":
-      return "El nombre del enlace solo puede llevar minúsculas, números y guiones (de 3 a 30).";
+      return "El nombre del enlace solo puede llevar minúsculas, números y guiones (de 3 a 30), con al menos 3 letras o números seguidos.";
     case "reserved_slug":
       return "Ese nombre de enlace no se puede usar. Prueba con otro.";
     case "slug_taken":
@@ -99,9 +169,12 @@ export function reasonMessage(reason, extra = {}) {
     case "pending_request":
       return "Ya tienes una solicitud de cobro en curso. Te avisaremos cuando esté pagada.";
     case "too_soon":
-      return extra.next_request_at
-        ? `Solo se puede pedir un cobro cada ${extra.interval_days || 30} días. Podrás pedir el siguiente el ${formatDate(extra.next_request_at, "d 'de' MMMM")}.`
-        : "Todavía no puedes pedir otro cobro.";
+      if (!extra.next_request_at) return "Todavía no puedes pedir otro cobro.";
+      return `${
+        Number(extra.interval_days) > 0
+          ? `Solo se puede pedir un cobro cada ${extra.interval_days} días.`
+          : "Todavía no puedes pedir otro cobro."
+      } Podrás pedir el siguiente el ${formatDate(extra.next_request_at, "d 'de' MMMM")}.`;
     case "below_minimum":
       return `Necesitas al menos ${formatEuro(extra.min_payout ?? 20)} disponibles para pedir el cobro.`;
     case "unknown_code":
@@ -133,9 +206,58 @@ export function reasonMessage(reason, extra = {}) {
 // Llamadas
 // ------------------------------------------------------------
 
+/**
+ * true si el error es que la función o la tabla aún no existen en la base de
+ * datos (migración sin aplicar): PostgREST responde PGRST202/PGRST205 o 404,
+ * Postgres 42883/42P01.
+ */
+export function isMissingBackend(err) {
+  if (!err) return false;
+  const code = String(err.code || "");
+  if (["PGRST202", "PGRST205", "42883", "42P01"].includes(code)) return true;
+  if (err.status === 404) return true;
+  return /could not find the (function|table)|does not exist/i.test(String(err.message || ""));
+}
+
+function toError(error, status) {
+  const err = new Error(error?.message || "Error de conexión");
+  err.code = error?.code;
+  err.status = status;
+  err.missing = isMissingBackend({ code: error?.code, status, message: error?.message });
+  return err;
+}
+
+/** Texto para una pantalla de admin que no ha podido cargar (sin el texto técnico). */
+export function friendlyError(err, what = "los datos") {
+  if (!err) return `No se han podido cargar ${what}.`;
+  if (err.missing || isMissingBackend(err)) {
+    return "El programa de comerciales todavía no está instalado en la base de datos.";
+  }
+  if (/solo el administrador/i.test(String(err.message || ""))) {
+    return "Solo el administrador puede ver esto.";
+  }
+  if (!err.code && !err.status) {
+    return `No se han podido cargar ${what}. Revisa tu conexión e inténtalo de nuevo.`;
+  }
+  return `No se han podido cargar ${what}. Inténtalo de nuevo en un momento.`;
+}
+
+/** Texto para una acción del admin que ha fallado (sin el texto técnico). */
+export function friendlyActionError(err) {
+  if (err?.friendly) return err.message;
+  if (err?.missing || isMissingBackend(err)) {
+    return "El programa de comerciales todavía no está instalado en la base de datos.";
+  }
+  if (/solo el administrador/i.test(String(err?.message || ""))) {
+    return "Solo el administrador puede hacer esto.";
+  }
+  if (!err?.code && !err?.status) return "No se ha podido conectar. Revisa tu conexión e inténtalo de nuevo.";
+  return "No se ha podido completar. Inténtalo de nuevo en un momento.";
+}
+
 async function rpc(name, params) {
-  const { data, error } = await supabase.rpc(name, params);
-  if (error) throw new Error(error.message || "Error de conexión");
+  const { data, error, status } = await supabase.rpc(name, params);
+  if (error) throw toError(error, status);
   return data;
 }
 
@@ -148,19 +270,32 @@ async function action(name, params) {
 }
 
 /**
- * Ajustes del programa (app_settings, lectura pública). null si la fila falta:
- * entonces el programa cuenta como apagado y no se enseñan porcentajes.
+ * Ajustes del programa (app_settings, lectura pública), saneados como en el
+ * servidor. null si la fila falta: el programa cuenta como apagado y no se
+ * enseñan porcentajes.
  */
 export async function fetchProgramSettings() {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("app_settings")
     .select("value")
     .eq("key", PROGRAM_KEY)
     .maybeSingle();
-  if (error) throw new Error(error.message || "Error de conexión");
-  const value = data?.value;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value;
+  if (error) throw toError(error, status);
+  return normalizeProgram(data?.value);
+}
+
+/**
+ * true cuando existe la fila partner_program (el programa está instalado):
+ * los menús solo enseñan "Gana con ClicyVoy" / "Comerciales" entonces.
+ */
+export function useProgramInstalled() {
+  const { data } = useQuery({
+    queryKey: ["partner-program"],
+    queryFn: fetchProgramSettings,
+    staleTime: 30 * 60_000,
+    retry: false,
+  });
+  return !!data;
 }
 
 /** Por qué no se puede pedir el cobro ahora (null si se puede). */
@@ -191,9 +326,19 @@ function requestBlock(d, now) {
  * reason:'not_partner'}.
  */
 export async function fetchDashboard() {
-  const data = await rpc("partner_dashboard");
+  let data;
+  try {
+    data = await rpc("partner_dashboard");
+  } catch (err) {
+    // Migración sin aplicar: pantalla neutra, no un error.
+    if (err.missing) return { ok: false, reason: "not_installed" };
+    throw err;
+  }
   if (!data?.ok) return data || { ok: false, reason: "unknown" };
-  return { ...data, request_block: requestBlock(data, Date.now()) };
+  // Lectura defensiva: nunca "undefined días" si falta un ajuste.
+  const settings = { ...PROGRAM_DEFAULTS, ...normalizeProgram(data.settings || {}) };
+  const out = { ...data, settings };
+  return { ...out, request_block: requestBlock(out, Date.now()) };
 }
 
 export async function fetchClients() {
@@ -217,7 +362,7 @@ export async function fetchMyPayouts(userId) {
     .select("id")
     .eq("user_id", userId)
     .maybeSingle();
-  if (pErr) throw new Error(pErr.message || "Error de conexión");
+  if (pErr) throw toError(pErr);
   if (!partner) return [];
   const { data, error } = await supabase
     .from("partner_payouts")
@@ -225,7 +370,7 @@ export async function fetchMyPayouts(userId) {
     .eq("partner_id", partner.id)
     .order("requested_at", { ascending: false })
     .limit(100);
-  if (error) throw new Error(error.message || "Error de conexión");
+  if (error) throw toError(error);
   return data || [];
 }
 
@@ -301,7 +446,7 @@ export async function adminFetchProgramRow() {
     .select("value")
     .eq("key", PROGRAM_KEY)
     .maybeSingle();
-  if (error) throw new Error(error.message || "Error de conexión");
+  if (error) throw toError(error);
   return data ? data.value || {} : null;
 }
 
@@ -318,24 +463,36 @@ export async function adminSaveProgram(current, values, dropKeys = []) {
     .update({ value: merged })
     .eq("key", PROGRAM_KEY)
     .select("key");
-  if (error) throw new Error(error.message || "No se pudo guardar");
+  if (error) throw toError(error);
   if (!data || data.length === 0) {
-    throw new Error("No se ha guardado nada: falta la fila del programa o no tienes permiso.");
+    const err = new Error("No se ha guardado nada: falta la fila del programa o no tienes permiso.");
+    err.friendly = true;
+    throw err;
   }
   return merged;
 }
 
-/** Descarga un CSV apto para Excel en español (BOM + punto y coma). */
-export function downloadCsv(filename, rows) {
-  const csv =
-    "﻿" +
-    rows
-      .map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(";"))
-      .join("\r\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+/** Descarga un archivo generado en el navegador (la URL se libera después). */
+export function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/**
+ * Descarga un CSV apto para Excel en español (BOM + punto y coma). Una celda
+ * que empiece por = + - @ tabulador o retorno lleva delante ' para que Excel
+ * no la ejecute como fórmula.
+ */
+export function downloadCsv(filename, rows) {
+  const cell = (c) => {
+    let s = String(c ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  const csv = "\uFEFF" + rows.map((r) => r.map(cell).join(";")).join("\r\n");
+  downloadBlob(filename, new Blob([csv], { type: "text/csv;charset=utf-8" }));
 }

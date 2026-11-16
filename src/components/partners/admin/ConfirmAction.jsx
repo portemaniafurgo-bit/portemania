@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -25,13 +25,19 @@ export default function ConfirmAction({ pending, onClose }) {
 function ConfirmBody({ pending, onClose }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  // Se marca en el mismo clic (el estado tarda un render): un doble clic no
+  // lanza la acción dos veces.
+  const runningRef = useRef(false);
 
   const confirm = async () => {
+    if (runningRef.current) return;
+    runningRef.current = true;
     setBusy(true);
     try {
       const close = await pending.run(note.trim());
       if (close !== false) onClose();
     } finally {
+      runningRef.current = false;
       setBusy(false);
     }
   };

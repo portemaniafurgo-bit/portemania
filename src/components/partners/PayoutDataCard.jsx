@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Landmark, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,6 +58,7 @@ function PayoutForm({ defaultHolder, canCancel, onCancel, onSaved }) {
   const [iban, setIban] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const savingRef = useRef(false); // guarda síncrona contra doble clic
 
   const submit = async (e) => {
     e.preventDefault();
@@ -73,6 +74,8 @@ function PayoutForm({ defaultHolder, canCancel, onCancel, onSaved }) {
       setError(reasonMessage("bad_iban"));
       return;
     }
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError("");
     try {
@@ -86,6 +89,7 @@ function PayoutForm({ defaultHolder, canCancel, onCancel, onSaved }) {
     } catch {
       setError(reasonMessage("unknown"));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

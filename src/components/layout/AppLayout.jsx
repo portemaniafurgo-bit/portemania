@@ -11,13 +11,14 @@ import {
   Truck, BarChart3, AlertTriangle, Menu, X, LogOut, ChevronRight, LayoutDashboard, Handshake,
 } from "lucide-react";
 import { useState } from "react";
+import { useProgramInstalled } from "@/lib/partners";
 
 const clientNav = [
   { label: "Inicio", icon: Home, path: "/dashboard" },
   { label: "Nuevo transporte", icon: Package, path: "/new-request" },
   { label: "Mis pedidos", icon: Clock, path: "/my-orders" },
   { label: "Perfil", icon: User, path: "/profile" },
-  { label: "Gana con ClicyVoy", icon: Handshake, path: "/partner" },
+  { label: "Gana con ClicyVoy", icon: Handshake, path: "/partner", partners: true },
   { label: "Página principal", icon: ChevronRight, path: "/" },
 ];
 
@@ -27,10 +28,12 @@ const driverNav = [
   { label: "Historial", icon: Clock, path: "/driver/history" },
   { label: "Ganancias", icon: BarChart3, path: "/driver/earnings" },
   { label: "Perfil", icon: User, path: "/driver/profile" },
-  { label: "Gana con ClicyVoy", icon: Handshake, path: "/partner" },
+  { label: "Gana con ClicyVoy", icon: Handshake, path: "/partner", partners: true },
   { label: "Administración", icon: Settings, path: "/admin" },
 ];
 
+// partners: entradas del programa de comerciales; solo se enseñan cuando la
+// base de datos lo tiene instalado (se puede leer app_settings.partner_program).
 // staffOk: visible también para empleados (rol 'staff'); el resto solo admin.
 const adminNav = [
   { label: "Operación", icon: LayoutDashboard, path: "/admin", staffOk: true },
@@ -40,9 +43,10 @@ const adminNav = [
   { label: "Incidencias", icon: AlertTriangle, path: "/admin/incidents", staffOk: true },
   { label: "Blog", icon: Package, path: "/admin/blog" },
   { label: "Finanzas", icon: Euro, path: "/admin/finance" },
-  { label: "Comerciales", icon: Handshake, path: "/admin/partners" },
+  { label: "Comerciales", icon: Handshake, path: "/admin/partners", partners: true },
   { label: "Estadísticas", icon: BarChart3, path: "/admin/stats" },
   { label: "Ajustes", icon: Settings, path: "/admin/settings" },
+  { label: "Gana con ClicyVoy", icon: Handshake, path: "/partner", staffOk: true, partners: true },
   { label: "Página principal", icon: ChevronRight, path: "/", staffOk: true },
 ];
 
@@ -63,7 +67,8 @@ export default function AppLayout({ children }) {
   const staffNav = isAdmin ? adminNav : adminNav.filter((item) => item.staffOk);
   // /partner es de todos los roles: ahí el menú sale del rol (un conductor
   // conserva el suyo y puede volver a su panel; admin y empleados, el suyo).
-  const navItems = pathname.startsWith("/admin")
+  const programInstalled = useProgramInstalled();
+  const roleNav = pathname.startsWith("/admin")
     ? staffNav
     : pathname.startsWith("/driver")
     ? baseDriverNav
@@ -74,6 +79,7 @@ export default function AppLayout({ children }) {
       ? staffNav
       : clientNav
     : clientNav;
+  const navItems = programInstalled ? roleNav : roleNav.filter((item) => !item.partners);
 
   return (
     <div className="min-h-screen bg-background flex">

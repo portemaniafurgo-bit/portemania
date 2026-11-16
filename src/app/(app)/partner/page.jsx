@@ -33,6 +33,18 @@ export default function PartnerPage() {
   const d = dashboard.data;
   if (d?.ok) return <PartnerPanel d={d} userId={user?.id} />;
 
+  // La base de datos aún no tiene el programa (migración sin aplicar).
+  if (d?.reason === "not_installed") {
+    return (
+      <div className="max-w-xl space-y-2">
+        <h1 className="text-2xl font-display font-bold text-foreground">Gana con ClicyVoy</h1>
+        <div className="bg-muted rounded-2xl p-5 text-sm text-muted-foreground">
+          El programa no está disponible ahora mismo. Vuelve a mirarlo más adelante.
+        </div>
+      </div>
+    );
+  }
+
   if (d?.reason === "not_partner") {
     return (
       <div className="max-w-3xl">

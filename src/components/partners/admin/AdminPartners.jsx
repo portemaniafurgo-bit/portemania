@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/use-toast";
 import {
   adminListCommissions, adminListPartners, adminReleaseCommission, adminSetPartnerStatus,
-  formatDate, formatEuro, formatPct,
+  formatDate, formatEuro, formatPct, friendlyActionError, friendlyError,
 } from "@/lib/partners";
 import {
   CommissionStatusBadge, EmptyBox, ErrorBox, KIND_LABEL, LoadingBox,
@@ -21,6 +21,8 @@ const FLAG_LABEL = {
   order_undelivered: "Pedido ya no entregado",
   order_deleted: "Pedido borrado",
   price_above_quote: "Precio muy por encima del presupuesto",
+  high_amount: "Importe alto: en revisión",
+  cash_high: "Efectivo o Bizum por importe alto: en revisión",
   partner_blocked: "Comercial bloqueado al generarse",
   program_disabled: "Programa apagado al generarse",
   admin_reversed: "Anulada por el admin",
@@ -55,7 +57,7 @@ export default function AdminPartners() {
           if (!res.ok) toast({ title: "No se ha podido", description: res.message, variant: "destructive" });
           else toast({ title: status === "blocked" ? "Comercial bloqueado" : "Comercial desbloqueado" });
         } catch (err) {
-          toast({ title: "Error", description: err.message, variant: "destructive" });
+          toast({ title: "No se ha podido", description: friendlyActionError(err), variant: "destructive" });
         }
         refresh();
         return true;
@@ -79,7 +81,7 @@ export default function AdminPartners() {
       {q.isLoading ? (
         <LoadingBox />
       ) : q.isError ? (
-        <ErrorBox text={`No se han podido cargar los comerciales. ${q.error?.message || ""}`} onRetry={q.refetch} />
+        <ErrorBox text={friendlyError(q.error, "los comerciales")} onRetry={q.refetch} />
       ) : q.data.length === 0 ? (
         <EmptyBox text="Todavía no hay comerciales." />
       ) : (
@@ -108,6 +110,7 @@ export default function AdminPartners() {
                   f.order_undelivered > 0 && `${f.order_undelivered} ya no entregadas`,
                   f.order_deleted > 0 && `${f.order_deleted} de pedidos borrados`,
                   f.price_above_quote > 0 && `${f.price_above_quote} con precio muy alto`,
+                  f.high_amount > 0 && `${f.high_amount} de importe alto`,
                 ].filter(Boolean);
                 return (
                   <tr key={p.id} className="border-b border-border/50 last:border-0 align-top">
@@ -202,7 +205,7 @@ function PartnerCommissions({ partner, partnerId, onBack, onChanged }) {
           if (!res.ok) toast({ title: "No se ha podido", description: res.message, variant: "destructive" });
           else toast({ title: action === "release" ? "Comisión liberada" : "Comisión anulada" });
         } catch (err) {
-          toast({ title: "Error", description: err.message, variant: "destructive" });
+          toast({ title: "No se ha podido", description: friendlyActionError(err), variant: "destructive" });
         }
         onChanged();
         return true;
@@ -223,7 +226,7 @@ function PartnerCommissions({ partner, partnerId, onBack, onChanged }) {
       {q.isLoading ? (
         <LoadingBox />
       ) : q.isError ? (
-        <ErrorBox text={`No se han podido cargar las comisiones. ${q.error?.message || ""}`} onRetry={q.refetch} />
+        <ErrorBox text={friendlyError(q.error, "las comisiones")} onRetry={q.refetch} />
       ) : q.data.length === 0 ? (
         <EmptyBox text="Este comercial aún no tiene comisiones." />
       ) : (
