@@ -18,6 +18,7 @@ import { StripeProvider } from "@stripe/stripe-react-native";
 import { STRIPE_MERCHANT_ID, STRIPE_PUBLISHABLE_KEY } from "../lib/payments";
 import { AuthProvider, useAuth } from "../lib/auth";
 import { usePushNotifications } from "../lib/push";
+import { retryPendingReferral } from "../lib/partners";
 import { DialogProvider } from "../components/Dialog";
 import { Button, Loading } from "../components/ui";
 import { colors } from "../theme";
@@ -99,6 +100,13 @@ function RootNavigation() {
   // un conductor en modo cliente debe aterrizar en pantallas de cliente.
   usePushNotifications({ userId: session?.user?.id, role: mode });
 
+  // Código de invitación que no se pudo enviar al completar el perfil (sin
+  // red): un reintento silencioso por arranque. Nunca bloquea nada.
+  const sessionUserId = session?.user?.id;
+  useEffect(() => {
+    if (sessionUserId) retryPendingReferral(sessionUserId);
+  }, [sessionUserId]);
+
   useEffect(() => {
     if (loading || onboardingSeen === null) return;
 
@@ -127,6 +135,9 @@ function RootNavigation() {
     // El chat vive fuera de las pestañas, en el stack raíz: es suyo y no hay
     // que devolverlo a su grupo (con sesión ya iniciada, claro).
     if (group === "chat") return;
+    // «Gana con ClicyVoy» (comerciales): igual que el chat, una pantalla del
+    // stack raíz que sirve a las dos caras.
+    if (group === "partner") return;
 
     // Registro con Google: la cuenta llega sin teléfono, y sin teléfono el
     // conductor y el cliente no pueden llamarse. Se pide UNA vez y de ahí a la
@@ -173,6 +184,8 @@ function RootNavigation() {
         <Stack.Screen name="chat/[id]" />
         {/* El teléfono que Google no trae, una sola vez tras el alta. */}
         <Stack.Screen name="completar-perfil" />
+        {/* «Gana con ClicyVoy»: panel del comercial, para cliente y conductor. */}
+        <Stack.Screen name="partner" />
       </Stack>
       {waiting ? (
         <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>

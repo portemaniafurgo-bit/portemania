@@ -1,10 +1,19 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useRouter } from "expo-router";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
+import {
+  claimReferral,
+  clearPendingReferral,
+  parseInviteCode,
+  savePendingReferral,
+  useProgramInstalled,
+} from "../lib/partners";
 import { Button, Caption, ErrorText, Field, Heading, Screen } from "../components/ui";
 import { spacing } from "../theme";
+
+const CODE_NOT_FOUND = "No encontramos ese código. Revísalo o pulsa otra vez para seguir sin él.";
 
 /**
  * Lo que Google no trae: el teléfono (y el nombre, si la cuenta no lo tenía).
@@ -12,16 +21,63 @@ import { spacing } from "../theme";
  * Se pide UNA vez, justo después del primer acceso. Sin teléfono el conductor
  * no puede llamar al cliente ni el cliente al conductor, y eso en un porte no
  * es un extra: es cómo se resuelven los «no encuentro el portal».
+ *
+ * Opcional: el código de invitación de un comercial (ClicyVoy Partners), solo
+ * si el programa está instalado. Se envía ANTES de guardar el teléfono: en
+ * cuanto el teléfono se guarda, el guardia de `_layout.js` saca a la persona de
+ * esta pantalla y ya no se podría avisar de un código que no existe. El aviso
+ * no bloquea: un segundo toque sigue sin el código. Sin red (o sin respuesta en
+ * 8 s) el código se guarda y se reintenta al abrir la app.
  */
 export default function CompletarPerfil() {
   const router = useRouter();
   const { user, isDriver } = useAuth();
+  const programInstalled = useProgramInstalled();
   const [fullName, setFullName] = useState(user?.user_metadata?.full_name || "");
   const [phone, setPhone] = useState("");
+  const [inviteText, setInviteText] = useState("");
+  const [inviteHint, setInviteHint] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // Guarda síncrona contra el doble toque (el estado tarda un render).
+  const savingRef = useRef(false);
+  // Texto del código ya avisado como «no encontrado»: el siguiente toque con
+  // ese mismo texto sigue sin él.
+  const warnedRef = useRef(null);
+  // Código ya resuelto (aceptado, rechazado o guardado para reintentar): si el
+  // guardado del perfil falla, el reintento no lo vuelve a enviar.
+  const settledCodeRef = useRef(null);
+
+  /** Envía el código si lo hay. true = seguir guardando; false = parar y avisar. */
+  const handleInvite = async () => {
+    const text = inviteText.trim();
+    if (!programInstalled || !text) return true;
+    if (warnedRef.current === text) return true;
+    const code = parseInviteCode(text);
+    if (!code) {
+      warnedRef.current = text;
+      setInviteHint(CODE_NOT_FOUND);
+      return false;
+    }
+    if (settledCodeRef.current === code) return true;
+    const { result, reason } = await claimReferral(code);
+    if (result === "retry") {
+      await savePendingReferral(user?.id, code);
+      settledCodeRef.current = code;
+      return true;
+    }
+    await clearPendingReferral();
+    if (reason === "unknown_code") {
+      warnedRef.current = text;
+      setInviteHint(CODE_NOT_FOUND);
+      return false;
+    }
+    settledCodeRef.current = code;
+    return true;
+  };
 
   const save = async () => {
+    if (savingRef.current) return;
     const cleanPhone = phone.replace(/\s+/g, "");
     if (!fullName.trim()) {
       setError("Dinos tu nombre.");
@@ -32,9 +88,22 @@ export default function CompletarPerfil() {
       setError("Escribe un móvil válido (9 dígitos, empieza por 6 o 7).");
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setError("");
     try {
+      // El código nunca puede impedir el alta: cualquier fallo, a seguir.
+      let goOn = true;
+      try {
+        goOn = await handleInvite();
+      } catch {
+        goOn = true;
+      }
+      if (!goOn) {
+        savingRef.current = false;
+        setSaving(false);
+        return;
+      }
       const { error: err } = await supabase.auth.updateUser({
         data: { full_name: fullName.trim(), phone: cleanPhone },
       });
@@ -42,6 +111,7 @@ export default function CompletarPerfil() {
       router.replace(isDriver ? "/(conductor)/ofertas" : "/(cliente)/pedir");
     } catch (err) {
       setError("No se pudieron guardar los datos: " + (err.message || "error de conexión"));
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -71,6 +141,20 @@ export default function CompletarPerfil() {
           keyboardType="phone-pad"
           inputMode="tel"
         />
+        {programInstalled ? (
+          <Field
+            label="¿Te ha invitado alguien? Código de invitación"
+            value={inviteText}
+            onChangeText={value => {
+              setInviteText(value);
+              setInviteHint("");
+            }}
+            placeholder="Opcional: el código o el enlace que te pasaron"
+            autoCapitalize="none"
+            autoCorrect={false}
+            error={inviteHint}
+          />
+        ) : null}
         <ErrorText>{error}</ErrorText>
         <Button title="Guardar y empezar" loading={saving} onPress={save} />
       </View>
