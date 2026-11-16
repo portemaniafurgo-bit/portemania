@@ -148,3 +148,37 @@ los perfiles y pantallas del comercial.
 
 ## Fuera de esta parte
 Pago automático por Stripe; iOS; pedidos de invitado (hoy cerrados a anónimos).
+
+## Estado y puesta en marcha (16-nov-2026)
+
+Programado y revisado por agentes independientes (BD: 3 rondas contra el esquema
+real de producción; web: 1 ronda; móvil: 1 ronda). **Nada aplicado ni publicado.
+No probado contra una base de datos real ni en un móvil.**
+
+Orden para lanzar (cada paso con el OK explícito de Luis):
+1. `0029_proteger_campos_pedido.sql` en producción (`set lock_timeout = '3s';`
+   antes). Se puede aplicar sola y ya: cierra un agujero que existe hoy.
+   Rollback en su cabecera. No deshacerla con la 0028 viva.
+2. `0028_partners.sql` en producción. Crea la fila `partner_program` con
+   `enabled: true`: desde ese momento la web y la app enseñan "Gana con
+   ClicyVoy". Si se quiere aplicar sin abrir todavía el programa, poner
+   `enabled: false` nada más aplicarla (los menús siguen saliendo, pero el alta
+   dice "no disponible"; ver nota abajo).
+3. Web: publicar esta rama (incluye los arreglos del mapa y del rol).
+4. Móvil: OTA desde este árbol + `cd mobile && npm run check` con SUPABASE_PAT
+   (verifica que las tablas y funciones existen: hacerlo DESPUÉS del paso 2).
+5. Prueba real mínima: alta de comercial, enlace en un navegador limpio con una
+   cuenta de Google nueva, pedido, entrega y pago, ver la comisión, datos
+   bancarios, solicitar cobro (bajar `min_payout` y `hold_days` para la prueba y
+   restaurarlos), aprobar en el panel de admin. Y repasar los flujos normales:
+   aceptar, entregar, cancelar, valorar, subir oferta.
+
+Antes de abrirlo al público: revisión del gestor (retenciones/facturas de los
+comerciales) y de los textos de `terminos` y `privacidad`, que son borradores.
+
+Pendiente fuera de este trabajo:
+- Pago automático por Stripe e iOS.
+- `zz_settle_cancellation_fees` da por saldadas las penalizaciones de
+  cancelación sin cobrarlas (el `set_request_price` actual ya no añade la línea).
+- Un cliente todavía puede poner su pedido en `cancelled` por la API saltándose
+  la penalización, y un conductor saltarse fases (`accepted → picked_up`).
