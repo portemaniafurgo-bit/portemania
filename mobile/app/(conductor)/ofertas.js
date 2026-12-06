@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -22,6 +21,8 @@ import { fetchMyDriverProfile, isDriverProfileIncomplete } from "../../lib/drive
 import { serviceOf } from "../../lib/services";
 import { distanceKm } from "../../lib/eta";
 import { euro } from "../../lib/money";
+import { DEFAULT_TARIFFS, fetchTariffs } from "../../lib/tariffs";
+import { commissionPctOf, grossFromNet, netFromGross } from "../../lib/commission";
 import { stopTracking } from "../../lib/tracking";
 import { alertNewOffer } from "../../lib/sound";
 import EmptyState from "../../components/EmptyState";
@@ -57,6 +58,24 @@ function publishedAgo(date, now) {
 // Motivos de contraoferta del canvas 1j: se tocan, no se escriben.
 const COUNTER_REASONS = ["Sin ascensor", "Carga voluminosa", "Hora punta"];
 
+// Límites del servidor para una contraoferta (make_price_offer y la tabla
+// price_offers, migración 0014): en BRUTO, lo que pagaría el cliente.
+const OFFER_MIN_GROSS = 5;
+const OFFER_MAX_GROSS = 500;
+
+/** «42,5» / «42.50» / «42» → número; vacío o basura → NaN. */
+function parseAmount(text) {
+  const clean = String(text ?? "").replace(/\s|€/g, "").replace(",", ".");
+  if (!/^\d+(\.\d{0,2})?$/.test(clean)) return NaN;
+  return Number(clean);
+}
+
+/** Importe para el campo de texto: «42» o «42,50». */
+function amountText(n) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(".", ",");
+}
+
 export default function Ofertas() {
   // Aire al final para que ningun boton quede bajo la barra del sistema.
   const bottomPad = useBottomPadding();
@@ -83,7 +102,11 @@ export default function Ofertas() {
   // Oferta abierta en la hoja de detalle (antes de aceptar).
   const [detailFor, setDetailFor] = useState(null);
   const [counterFor, setCounterFor] = useState(null);
-  const [counterAmount, setCounterAmount] = useState(0);
+  // Lo que el conductor quiere cobrar ÉL (neto), como lo teclea. Lo que se
+  // envía al servidor es el bruto equivalente (lo que pagaría el cliente).
+  const [counterText, setCounterText] = useState("");
+  // Tarifas vivas: de aquí sale la comisión vigente para enseñar el neto.
+  const [tariffs, setTariffs] = useState(DEFAULT_TARIFFS);
   const [counterMessage, setCounterMessage] = useState("");
   const [negotiating, setNegotiating] = useState(false);
   // «Publicado hace X»: se refresca solo, si no envejece mal en pantalla.
@@ -133,12 +156,14 @@ export default function Ofertas() {
   };
 
   const sendCounterOffer = async order => {
+    if (!counterValid) return;
     setNegotiating(true);
     setError("");
     try {
       const { data, error: err } = await supabase.rpc("make_price_offer", {
         p_request_id: order.id,
-        p_amount: counterAmount,
+        // Siempre el BRUTO, como hasta ahora: mismos campos y límites.
+        p_amount: counterGross,
         p_message: counterMessage || null,
       });
       if (err) throw err;
@@ -208,7 +233,8 @@ export default function Ofertas() {
       });
   };
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ freshTariffs = false } = {}) => {
+    fetchTariffs({ force: freshTariffs }).then(setTariffs).catch(() => {});
     let prof;
     try {
       prof = await fetchMyDriverProfile(user);
@@ -293,7 +319,9 @@ export default function Ofertas() {
   useFocusEffect(
     useCallback(() => {
       if (user) {
-        load();
+        // Al volver a la pestaña, la comisión vigente se relee (si el admin la
+        // cambió, el neto que se enseña cambia con ella).
+        load({ freshTariffs: true });
         loadMyOffers();
       }
     }, [user, load, loadMyOffers]),
@@ -400,7 +428,26 @@ export default function Ofertas() {
   const counterOrder = offers.find(o => o.id === counterFor);
   const counterService = counterOrder ? serviceOf(counterOrder) : null;
   const counterBase = counterOrder ? Number(counterOrder.proposed_price) : 0;
-  const counterDelta = counterAmount - counterBase;
+  // Comisión vigente: un pedido libre aún no tiene la suya (se sella al aceptar).
+  const pct = commissionPctOf(null, tariffs);
+  const counterNet = parseAmount(counterText);
+  const counterGross = Number.isFinite(counterNet) ? grossFromNet(counterNet, pct) : NaN;
+  // Neto mínimo y máximo equivalentes a los límites del servidor (en céntimos
+  // enteros: el mínimo se redondea hacia arriba y el máximo hacia abajo).
+  const netMin = Math.ceil(OFFER_MIN_GROSS * (100 - pct)) / 100;
+  const netMax = Math.floor(OFFER_MAX_GROSS * (100 - pct)) / 100;
+  const counterValid =
+    Number.isFinite(counterGross) && counterGross >= OFFER_MIN_GROSS && counterGross <= OFFER_MAX_GROSS;
+  const counterLimitMsg = !Number.isFinite(counterNet)
+    ? "Escribe cuánto quieres cobrar tú, por ejemplo 45 o 45,50."
+    : counterGross < OFFER_MIN_GROSS
+      ? `Lo mínimo que puedes pedir es ${euro(netMin, 2)} para ti (el cliente pagaría ${euro(OFFER_MIN_GROSS)}).`
+      : counterGross > OFFER_MAX_GROSS
+        ? `Lo máximo que puedes pedir es ${euro(netMax, 2)} para ti (el cliente pagaría ${euro(OFFER_MAX_GROSS)}).`
+        : "";
+  const counterDelta = Number.isFinite(counterGross) ? Math.round((counterGross - counterBase) * 100) / 100 : 0;
+  const setCounterNet = n => setCounterText(amountText(Math.max(0, n)));
+  const stepCounter = d => setCounterNet((Number.isFinite(counterNet) ? Math.round(counterNet) : 0) + d);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["top", "left", "right"]}>
@@ -578,18 +625,19 @@ export default function Ofertas() {
                 onAccept={() =>
                   withScheduleWarning(order, () => (negotiable ? acceptAtClientPrice(order) : accept(order)))
                 }
+                pct={pct}
                 onCounter={() => {
                   setCounterFor(order.id);
-                  // Se abre en la tarifa calculada: es el precio que la empresa
-                  // considera justo para ese servicio.
-                  setCounterAmount(Math.round(order.estimated_price || order.proposed_price || 40));
+                  // Se abre en lo que cobraría con la tarifa calculada: es el
+                  // precio que la empresa considera justo para ese servicio.
+                  setCounterNet(Math.round(netFromGross(order.estimated_price || order.proposed_price || 40, pct)));
                   setCounterMessage("");
                 }}
                 onDetails={() => setDetailFor(order.id)}
                 onDismiss={() => dismiss(order)}
                 onChangeCounter={() => {
                   setCounterFor(order.id);
-                  setCounterAmount(Math.round(mine.amount));
+                  setCounterNet(netFromGross(mine.amount, pct));
                   setCounterMessage("");
                 }}
               />
@@ -609,6 +657,7 @@ export default function Ofertas() {
             visible
             busy={accepting === order.id || negotiating}
             blocked={blocked}
+            pct={pct}
             onClose={() => setDetailFor(null)}
             onAccept={() => {
               setDetailFor(null);
@@ -617,7 +666,7 @@ export default function Ofertas() {
             onCounter={() => {
               setDetailFor(null);
               setCounterFor(order.id);
-              setCounterAmount(Math.round(order.estimated_price || order.proposed_price || 40));
+              setCounterNet(Math.round(netFromGross(order.estimated_price || order.proposed_price || 40, pct)));
               setCounterMessage("");
             }}
           />
@@ -631,7 +680,10 @@ export default function Ofertas() {
         animationType="slide"
         onRequestClose={() => !negotiating && setCounterFor(null)}
       >
-        <IosKeyboardAvoid>
+        {/* «padding» en los dos sistemas, como el chat (ChatThread.js): con la
+            app de borde a borde Android ya no encoge la ventana y el teclado
+            tapaba el importe y el motivo. */}
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           <Pressable style={styles.backdrop} onPress={() => !negotiating && setCounterFor(null)} />
           <View style={[styles.counterSheet, counterSheetPad]}>
             <View style={styles.sheetHandle} />
@@ -642,54 +694,74 @@ export default function Ofertas() {
                   {counterService?.label || "Servicio"}
                   {counterOrder.needs_help ? " · con ayuda" : ""}
                 </Caption>
-                <Text style={styles.counterClientPrice}>{euro(counterBase)}</Text>
+                <View style={{ alignItems: "flex-end" }}>
+                  <Text style={styles.counterClientPrice}>{euro(netFromGross(counterBase, pct), 2)} para ti</Text>
+                  <Caption>el cliente ofrece {euro(counterBase, 2)}</Caption>
+                </View>
               </View>
             ) : null}
 
             <Title>Tu contraoferta</Title>
             <Caption>
-              El cliente pide {euro(counterBase)}. Di tu precio y por qué: con motivo se acepta el
-              doble de veces.
+              Escribe lo que quieres cobrar TÚ. Te enseñamos lo que pagaría el cliente (con la comisión
+              de ClicyVoy del {pct} %). Di también por qué: con motivo se acepta el doble de veces.
             </Caption>
 
-            {/* Importe grande con +/−, y cuánto sube sobre lo que pide el cliente */}
+            {/* Importe que cobra el conductor: se teclea o con +/−. Debajo, lo
+                que pagaría el cliente, que es lo que se envía. */}
             <View style={styles.counterRow}>
               <Pressable
-                onPress={() => setCounterAmount(a => Math.max(5, a - 1))}
+                onPress={() => stepCounter(-1)}
                 style={styles.stepper}
                 hitSlop={6}
+                accessibilityLabel="Un euro menos"
               >
                 <Ionicons name="remove" size={22} color={colors.primary} />
               </Pressable>
               <View style={{ alignItems: "center", flex: 1 }}>
-                <Text style={styles.counterBig}>{euro(counterAmount)}</Text>
-                {counterDelta !== 0 ? (
-                  <Caption>
-                    {counterDelta > 0 ? "+" : "−"}
-                    {euro(Math.abs(counterDelta))} sobre su oferta
+                <Caption>Tú cobras</Caption>
+                <View style={styles.counterInputRow}>
+                  <TextInput
+                    value={counterText}
+                    onChangeText={t => setCounterText(t.replace(/[^0-9.,]/g, ""))}
+                    keyboardType="decimal-pad"
+                    inputMode="decimal"
+                    selectTextOnFocus
+                    maxLength={7}
+                    style={styles.counterBigInput}
+                    accessibilityLabel="Lo que quieres cobrar tú, en euros"
+                  />
+                  <Text style={styles.counterBig}>€</Text>
+                </View>
+                {Number.isFinite(counterGross) ? (
+                  <Caption style={{ textAlign: "center" }}>
+                    El cliente pagará {euro(counterGross, 2)}
+                    {counterDelta !== 0
+                      ? ` (${counterDelta > 0 ? "+" : "−"}${euro(Math.abs(counterDelta), 2)} sobre su oferta)`
+                      : " (igual que su oferta)"}
                   </Caption>
-                ) : (
-                  <Caption>igual que su oferta</Caption>
-                )}
+                ) : null}
               </View>
               <Pressable
-                onPress={() => setCounterAmount(a => Math.min(500, a + 1))}
+                onPress={() => stepCounter(1)}
                 style={styles.stepper}
                 hitSlop={6}
+                accessibilityLabel="Un euro más"
               >
                 <Ionicons name="add" size={22} color={colors.primary} />
               </Pressable>
             </View>
+            {counterLimitMsg ? <ErrorText>{counterLimitMsg}</ErrorText> : null}
 
-            {/* Atajos: la tarifa y dos escalones por encima */}
+            {/* Atajos: lo que cobrarías con la tarifa y dos escalones por encima */}
             <View style={styles.chips}>
               {[0, 2, 5].map(extra => {
-                const value = Math.round((counterOrder?.estimated_price || counterBase) + extra);
-                const active = counterAmount === value;
+                const value = Math.round(netFromGross(counterOrder?.estimated_price || counterBase, pct) + extra);
+                const active = counterNet === value;
                 return (
                   <Pressable
                     key={extra}
-                    onPress={() => setCounterAmount(value)}
+                    onPress={() => setCounterNet(value)}
                     style={[styles.chip, active && styles.chipOn]}
                   >
                     <Text style={[styles.chipText, active && { color: colors.primary }]}>
@@ -733,30 +805,20 @@ export default function Ofertas() {
             />
 
             <Button
-              title={`Enviar ${euro(counterAmount)}`}
+              title={
+                counterValid
+                  ? `Enviar · cobras ${euro(counterNet, 2)}`
+                  : "Enviar contraoferta"
+              }
               loading={negotiating}
-              disabled={counterAmount < 5}
+              disabled={!counterValid}
               onPress={() => counterOrder && sendCounterOffer(counterOrder)}
             />
             <Button title="Cancelar" variant="plain" disabled={negotiating} onPress={() => setCounterFor(null)} />
           </View>
-        </IosKeyboardAvoid>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
-  );
-}
-
-/**
- * iPhone: la hoja de contraoferta tiene un campo de texto abajo del todo y el
- * teclado la tapaba (en Android la ventana se encoge sola). En Android no
- * envuelve nada: devuelve los hijos tal cual.
- */
-function IosKeyboardAvoid({ children }) {
-  if (Platform.OS !== "ios") return children;
-  return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-      {children}
-    </KeyboardAvoidingView>
   );
 }
 
@@ -827,6 +889,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   counterBig: { fontSize: 34, fontFamily: "Poppins_700Bold", color: colors.foreground },
+  counterInputRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 },
+  counterBigInput: {
+    fontSize: 34,
+    fontFamily: "Poppins_700Bold",
+    color: colors.foreground,
+    minWidth: 70,
+    textAlign: "center",
+    paddingVertical: 0,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.primarySoft,
+  },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   chip: {
     paddingHorizontal: spacing.lg,

@@ -193,6 +193,10 @@ export default function AdminSettings() {
             Porcentaje que retiene la plataforma; el conductor recibe el{" "}
             {100 - (Number(form.commission_pct) || 0)}%.
           </p>
+          <p className="text-xs text-muted-foreground">
+            Se aplica a los servicios que se acepten a partir de ahora. Los ya aceptados o entregados
+            conservan la comisión con la que se aceptaron (ganancias y liquidaciones no cambian).
+          </p>
         </div>
       </div>
 

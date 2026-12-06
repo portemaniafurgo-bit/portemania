@@ -11,7 +11,7 @@ const steps = [
   {
     num: "2",
     title: "Reserva en dos minutos",
-    desc: "Indicas recogida y entrega, subes una foto de la carga y ves el desglose del precio antes de confirmar. Sin llamadas ni presupuestos.",
+    desc: "Indicas recogida y entrega, subes una foto de la carga si el servicio la pide (los paquetes no) y ves el desglose del precio antes de confirmar. Sin llamadas ni presupuestos.",
   },
   {
     num: "3",

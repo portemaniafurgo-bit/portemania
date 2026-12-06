@@ -50,7 +50,7 @@ export default function TerminosPage() {
           <h2 className="text-xl font-heading font-semibold text-foreground">5. Obligaciones del cliente</h2>
           <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
             <li>Proporcionar información veraz sobre la mercancía y las direcciones.</li>
-            <li>Subir al menos una fotografía de la mercancía antes de confirmar la solicitud.</li>
+            <li>En los servicios que la piden (porte, mini mudanza y compra en tienda), subir al menos una fotografía de la mercancía antes de confirmar la solicitud. El envío de paquetes no la pide.</li>
             <li>Tener la mercancía lista y accesible a la hora acordada.</li>
             <li>No transportar artículos ilegales, peligrosos o prohibidos por la normativa vigente.</li>
             <li>Abonar el precio del servicio según el método de pago seleccionado.</li>

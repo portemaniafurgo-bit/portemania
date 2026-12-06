@@ -316,7 +316,13 @@ export async function startTracking(profileId) {
 
   const foreground = await requestForegroundLocation("driver");
   if (!foreground.granted) {
-    return { ok: false, reason: "Necesitamos tu ubicación para que el cliente te siga." };
+    return {
+      ok: false,
+      declined: !!foreground.declined,
+      reason: foreground.declined
+        ? "Has elegido «Ahora no» en el aviso de ubicación: el cliente no puede seguirte. Pulsa «Activar seguimiento» cuando quieras."
+        : "Necesitamos tu ubicación para que el cliente te siga.",
+    };
   }
 
   // Android pide el permiso de segundo plano por separado y solo después del de
@@ -331,10 +337,14 @@ export async function startTracking(profileId) {
   // si el sistema la cierra. Por eso en iOS un «no» aquí no bloquea.
   const background = await requestTrackingBackgroundLocation();
   if (!background.granted && Platform.OS !== "ios") {
+    // Si lo que rechazó fue nuestro aviso (y el permiso SÍ está), decir que
+    // falta el permiso le mandaría a buscar algo que ya tiene.
     return {
       ok: false,
-      reason:
-        "Falta el permiso «Permitir todo el tiempo». Sin él tu posición deja de actualizarse al bloquear el móvil.",
+      declined: !!background.declined,
+      reason: background.declined
+        ? "Has elegido «Ahora no» en el aviso de ubicación: el cliente no puede seguirte. Pulsa «Activar seguimiento» cuando quieras."
+        : "Falta el permiso «Permitir todo el tiempo». Sin él tu posición deja de actualizarse al bloquear el móvil.",
     };
   }
 

@@ -113,7 +113,7 @@ function CheckoutForm({ order, onSuccess }) {
         {loading ? (
           <Loader2 className="w-4 h-4 animate-spin mr-2" />
         ) : null}
-        Pagar {(order.estimated_price || 0).toFixed(2)}€
+        Pagar {Number(order.final_price ?? order.estimated_price ?? 0).toFixed(2)}€
       </Button>
     </form>
   );
@@ -240,7 +240,7 @@ export default function Payment() {
             </p>
             <p className="text-xs text-muted-foreground truncate">{order.origin_address} → {order.destination_address}</p>
           </div>
-          <p className="text-xl font-display font-bold text-foreground">{(order.estimated_price || 0).toFixed(2)}€</p>
+          <p className="text-xl font-display font-bold text-foreground">{Number(order.final_price ?? order.estimated_price ?? 0).toFixed(2)}€</p>
         </div>
       </div>
 

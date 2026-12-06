@@ -57,7 +57,10 @@ Deno.serve(async (req: Request) => {
   //     las RPCs security definer de la migración 0014 o el staff; el cliente
   //     no puede fijarlo) o corregido por el staff.
   //  2) compute_quote — la MISMA función que fija el precio al crear el pedido
-  //     (migración 0010).
+  //     (migración 0010), PERO nunca por encima del estimated_price que el
+  //     cliente vio al pedir: si las tarifas suben entre la creación y el
+  //     pago, se cobra lo mostrado (min de ambos). Si el estimado falta o no
+  //     es válido, se cobra compute_quote como antes.
   let amount: number;
   if (order.final_price != null && Number(order.final_price) > 0) {
     amount = Math.round(Number(order.final_price) * 100);
@@ -68,6 +71,10 @@ Deno.serve(async (req: Request) => {
       return json({ error: "No se pudo calcular el importe" }, 500);
     }
     amount = Math.round(Number(quote?.total) * 100);
+    const shown = order.estimated_price != null ? Math.round(Number(order.estimated_price) * 100) : NaN;
+    if (Number.isFinite(shown) && shown > 0 && (!Number.isFinite(amount) || shown < amount)) {
+      amount = shown;
+    }
   }
   if (!Number.isFinite(amount) || amount < 50) return json({ error: "Importe no válido" }, 400);
 

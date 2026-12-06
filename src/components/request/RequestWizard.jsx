@@ -302,11 +302,7 @@ export default function RequestWizard({ authenticated = false, user = null }) {
                 uploading={f.uploading}
                 onUpload={f.uploadPhotos}
                 onRemove={f.removePhoto}
-                hint={
-                  service.needsPhotos
-                    ? "Sube fotos de TODO lo que hay que transportar y descríbelo entero: el conductor acepta por lo que ve aquí, y lo que no aparezca puede quedarse sin sitio en la furgoneta."
-                    : "Opcional, pero ayuda al repartidor a identificar el paquete."
-                }
+                hint="Sube fotos de TODO lo que hay que transportar y descríbelo entero: el conductor acepta por lo que ve aquí, y lo que no aparezca puede quedarse sin sitio en la furgoneta."
               />
             )}
 

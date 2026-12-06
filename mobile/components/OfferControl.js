@@ -1,5 +1,5 @@
-import { useRef } from "react";
-import { PanResponder, Pressable, StyleSheet, Switch, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { PanResponder, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { euro } from "../lib/money";
 import { Caption, Overline } from "./ui";
@@ -73,8 +73,39 @@ export function acceptanceOf(value, closed) {
   };
 }
 
+/** «45» / «45,5» / «45.50» → número; lo demás → NaN. */
+function parseEuros(text) {
+  const clean = String(text ?? "").replace(/\s|€/g, "").replace(",", ".");
+  return /^\d+(\.\d{0,2})?$/.test(clean) ? Number(clean) : NaN;
+}
+
 export default function OfferControl({ value, min, max, closed, enabled, onToggle, onChange }) {
   const acceptance = acceptanceOf(value, closed);
+  // El importe también se puede TECLEAR (petición del dueño): mientras se
+  // escribe se guarda el texto tal cual; al salir del campo se encaja entre
+  // el mínimo y el máximo y se avisa si hubo que corregirlo.
+  const [typing, setTyping] = useState(null);
+  const [typedNote, setTypedNote] = useState("");
+  const commitTyped = () => {
+    if (typing == null) return;
+    const v = parseEuros(typing);
+    setTyping(null);
+    if (!Number.isFinite(v)) {
+      setTypedNote("");
+      return;
+    }
+    const rounded = Math.round(v * 100) / 100;
+    if (rounded < min) {
+      onChange(min);
+      setTypedNote(`El mínimo para este servicio es ${euro(min)}.`);
+    } else if (rounded > max) {
+      onChange(max);
+      setTypedNote(`El máximo para este servicio es ${euro(max)}.`);
+    } else {
+      onChange(rounded);
+      setTypedNote("");
+    }
+  };
   const width = useRef(0);
   const pct = max > min ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
 
@@ -110,14 +141,34 @@ export default function OfferControl({ value, min, max, closed, enabled, onToggl
         <>
           <View style={styles.amountRow}>
             <Pressable
-              onPress={() => onChange(Math.max(min, value - 1))}
+              onPress={() => onChange(Math.max(min, Math.round(value) - 1))}
               style={styles.round}
               hitSlop={6}
             >
               <Ionicons name="remove" size={22} color={colors.primary} />
             </Pressable>
             <View style={{ alignItems: "center", minWidth: 130 }}>
-              <Text style={[styles.amount, { color: acceptance.color }]}>{euro(value)}</Text>
+              <View style={styles.amountInputRow}>
+                <TextInput
+                  value={typing ?? String(value).replace(".", ",")}
+                  onFocus={() => setTyping(String(value).replace(".", ","))}
+                  onChangeText={t => {
+                    const clean = t.replace(/[^0-9.,]/g, "");
+                    setTyping(clean);
+                    const v = parseEuros(clean);
+                    if (Number.isFinite(v) && v >= min && v <= max) onChange(Math.round(v * 100) / 100);
+                  }}
+                  onBlur={commitTyped}
+                  onSubmitEditing={commitTyped}
+                  keyboardType="decimal-pad"
+                  inputMode="decimal"
+                  selectTextOnFocus
+                  maxLength={7}
+                  style={[styles.amount, styles.amountInput, { color: acceptance.color }]}
+                  accessibilityLabel="Tu precio en euros"
+                />
+                <Text style={[styles.amountEuro, { color: acceptance.color }]}>€</Text>
+              </View>
               <View style={[styles.badge, { backgroundColor: acceptance.color + "1A" }]}>
                 <View style={[styles.badgeDot, { backgroundColor: acceptance.color }]} />
                 <Text style={[styles.badgeText, { color: acceptance.color }]}>
@@ -126,7 +177,7 @@ export default function OfferControl({ value, min, max, closed, enabled, onToggl
               </View>
             </View>
             <Pressable
-              onPress={() => onChange(Math.min(max, value + 1))}
+              onPress={() => onChange(Math.min(max, Math.round(value) + 1))}
               style={styles.round}
               hitSlop={6}
             >
@@ -147,6 +198,7 @@ export default function OfferControl({ value, min, max, closed, enabled, onToggl
             <View style={[styles.thumb, { left: `${pct * 100}%`, backgroundColor: acceptance.color }]} />
           </View>
 
+          {typedNote ? <Caption style={{ color: colors.destructive }}>{typedNote}</Caption> : null}
           <View style={styles.limits}>
             <Caption style={{ fontSize: 11.5 }}>mínimo {euro(min)}</Caption>
             <Caption style={{ fontSize: 11.5 }}>precio cerrado {euro(closed)}</Caption>
@@ -200,6 +252,9 @@ const styles = StyleSheet.create({
     minWidth: 130,
     textAlign: "center",
   },
+  amountInputRow: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
+  amountInput: { minWidth: 90, paddingVertical: 0 },
+  amountEuro: { fontSize: 30, fontFamily: "Poppins_700Bold", marginLeft: 2 },
   track: {
     height: 6,
     borderRadius: 3,

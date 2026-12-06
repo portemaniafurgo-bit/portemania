@@ -29,7 +29,8 @@ export async function requestForegroundLocation(purpose) {
     Platform.OS === "android" &&
     !(await confirmLocationUse("Usar tu ubicación", foregroundNotices[purpose]))
   ) {
-    return permission;
+    // declined: dijo «Ahora no» a NUESTRO aviso (no al permiso de Android).
+    return { ...permission, declined: true };
   }
 
   return Location.requestForegroundPermissionsAsync();
@@ -49,7 +50,9 @@ export async function requestTrackingBackgroundLocation() {
     "ClicyVoy recoge y envía tu ubicación precisa a sus servidores durante un servicio activo, incluso cuando la app está cerrada o no la estás usando. Tu cliente y las personas con su enlace de seguimiento pueden ver tu posición en el mapa y el cliente puede recibir un aviso de llegada. El mapa público de conductores disponibles puede mostrar una posición aproximada. La recogida se detiene al finalizar o cancelar el servicio." +
       (permission.granted ? "" : "\n\nEn el permiso de Android, elige «Permitir todo el tiempo»."),
   );
-  if (!accepted) return { granted: false };
+  // «Ahora no» a nuestro aviso: el permiso de Android puede estar concedido
+  // (permissionGranted) y aun así no se sigue; la pantalla lo explica así.
+  if (!accepted) return { granted: false, declined: true, permissionGranted: !!permission.granted };
 
   const result = permission.granted ? permission : await Location.requestBackgroundPermissionsAsync();
   if (result.granted) {

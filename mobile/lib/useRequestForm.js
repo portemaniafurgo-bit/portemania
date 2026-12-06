@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
 import { SERVICES } from "./services";
-import { DEFAULT_TARIFFS, fetchTariffs, quoteRequest, weightsForZone, MAX_STOPS } from "./tariffs";
+import { DEFAULT_TARIFFS, fetchTariffs, quoteRequest, weightsForZone, MAX_STOPS, MAX_FLOORS } from "./tariffs";
 import { geocodeAlbacete, fetchRouteEta } from "./eta";
 import { isInZone, postalCodeError } from "./zones";
 import { uploadPhoto } from "./photos";
@@ -94,6 +94,10 @@ export function useRequestForm({ user } = {}) {
   useEffect(() => {
     fetchTariffs().then(setTariffs);
   }, []);
+
+  /** Relee las tarifas saltándose la caché de la sesión (al enfocar Pedir y
+   *  al llegar al resumen): el admin puede cambiarlas con la app abierta. */
+  const refreshTariffs = useCallback(() => fetchTariffs({ force: true }).then(setTariffs), []);
 
   // --- Borrador local ------------------------------------------------------
   /**
@@ -405,9 +409,9 @@ export function useRequestForm({ user } = {}) {
       needs_help: service.hasHelp ? form.needs_help : false,
       help_description: service.hasHelp && form.needs_help ? form.help_description : null,
       origin_has_lift: service.hasAccess ? form.origin_has_lift : null,
-      origin_floors: service.hasAccess ? Number(form.origin_floors) || 0 : 0,
+      origin_floors: service.hasAccess ? Math.max(0, Math.min(MAX_FLOORS, Number(form.origin_floors) || 0)) : 0,
       destination_has_lift: service.hasAccess ? form.destination_has_lift : null,
-      destination_floors: service.hasAccess ? Number(form.destination_floors) || 0 : 0,
+      destination_floors: service.hasAccess ? Math.max(0, Math.min(MAX_FLOORS, Number(form.destination_floors) || 0)) : 0,
       extra_hours: service.hasExtraHours ? Number(form.extra_hours) || 0 : 0,
       package_weight: service.hasWeights ? form.package_weight : null,
       recipient_name: service.needsRecipient ? form.recipient_name : null,
@@ -434,15 +438,14 @@ export function useRequestForm({ user } = {}) {
     // si fallan, el pedido ya está creado y se ve en el panel igualmente.
     // Un programado NO avisa ahora: los conductores se enteran cuando el job lo
     // publique a su hora (send-push ya ignora pedidos que no estén pendientes).
+    // El AVISO PUSH a los conductores ya no se pide desde aquí: lo pide el
+    // trigger zz_notify_new_request de la BD (0015) en cuanto el pedido entra
+    // en 'pending', venga de donde venga (es lo único que usa la web). Pedirlo
+    // también desde la app hacía sonar dos veces el móvil del conductor:
+    // send-push solo descarta pedidos que ya no están pendientes.
     if (!scheduledAt) {
       supabase.functions
         .invoke("send-email", { body: { mode: "new_request", order_id: data.id } })
-        .catch(() => {});
-      supabase.functions
-        // Nota: con la migración 0015 aplicada, este aviso lo dispara además un
-        // trigger de la BD (para cubrir web, invitados y programados). La
-        // función descarta el duplicado si el pedido ya no está pendiente.
-        .invoke("send-push", { body: { mode: "new_request", order_id: data.id } })
         .catch(() => {});
     }
 
@@ -459,6 +462,7 @@ export function useRequestForm({ user } = {}) {
     setRoute,
     originZoneKey,
     tariffs,
+    refreshTariffs,
     quote,
     photos,
     addPhotos,

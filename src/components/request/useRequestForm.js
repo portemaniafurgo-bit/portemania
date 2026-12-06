@@ -6,6 +6,7 @@ import { supabase } from "@/lib/entities";
 import { toast } from "@/components/ui/use-toast";
 import { SERVICES } from "@/lib/services";
 import { useTariffs, quoteRequest, weightsForZone, MAX_STOPS } from "@/lib/tariffs";
+import { MAX_FLOORS } from "@/lib/pricing";
 import { geocodeAlbacete, fetchRouteEta } from "@/lib/eta";
 import { isInZone, postalCodeError } from "@/lib/zones";
 
@@ -280,9 +281,9 @@ export function useRequestForm({ draft = {}, requireName = true, guest = true } 
         needs_help: service.hasHelp ? form.needs_help : false,
         help_description: service.hasHelp && form.needs_help ? form.help_description : null,
         origin_has_lift: service.hasAccess ? form.origin_has_lift : null,
-        origin_floors: service.hasAccess ? Number(form.origin_floors) || 0 : 0,
+        origin_floors: service.hasAccess ? Math.max(0, Math.min(MAX_FLOORS, Number(form.origin_floors) || 0)) : 0,
         destination_has_lift: service.hasAccess ? form.destination_has_lift : null,
-        destination_floors: service.hasAccess ? Number(form.destination_floors) || 0 : 0,
+        destination_floors: service.hasAccess ? Math.max(0, Math.min(MAX_FLOORS, Number(form.destination_floors) || 0)) : 0,
         extra_hours: service.hasExtraHours ? Number(form.extra_hours) || 0 : 0,
         package_weight: service.hasWeights ? form.package_weight : null,
         recipient_name: service.needsRecipient ? form.recipient_name : null,

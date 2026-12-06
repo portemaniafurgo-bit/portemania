@@ -6,7 +6,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import AppBanner from "@/components/common/AppBanner";
 import PaymentInfo from "@/components/common/PaymentInfo";
-import { serviceSummary } from "@/lib/tariffs";
+import { serviceSummary, useTariffs } from "@/lib/tariffs";
+import { acceptGrossOf, commissionPctOf, netFromGross } from "@/lib/commission";
+import DriverPay from "@/components/driver/DriverPay";
 import { Check, MapPin, Package, Loader2 } from "lucide-react";
 import PhotoLightbox from "@/components/common/PhotoLightbox";
 import { motion } from "framer-motion";
@@ -22,6 +24,10 @@ export default function DriverRequests() {
   const { user } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const tariffs = useTariffs();
+  // Lo que cobra el conductor si acepta un pedido libre (neto con la comisión vigente).
+  const netIfAccepted = (req) => netFromGross(acceptGrossOf(req), commissionPctOf(req, tariffs));
+  const eur = (n) => `${Number(n || 0).toFixed(2).replace(".", ",")} €`;
   // Negociación (migración 0014): pedido con precio propuesto por el cliente.
   const [counterFor, setCounterFor] = useState(null); // id del pedido con el form abierto
   const [counterAmount, setCounterAmount] = useState("");
@@ -189,7 +195,7 @@ export default function DriverRequests() {
           to: user.email,
           from_name: "ClicyVoy",
           subject: `${service.emoji} Nuevo servicio asignado · ${service.label}`,
-          body: `Hola ${user?.full_name?.split(" ")[0] || "conductor"},\n\nSe te ha asignado un nuevo servicio.\n\n${service.emoji} ${serviceSummary(req)}\n📍 Recogida: ${req.origin_address}\n${stops.map((s, i) => `🔸 Parada ${i + 1}: ${s.address}\n`).join("")}🏁 Entrega: ${req.destination_address}\n💶 Precio: ${req.estimated_price?.toFixed(2)}€${req.needs_help ? "\n🤝 Ayuda del conductor contratada" : ""}${req.signature_required ? "\n✍️ Firma del receptor obligatoria" : ""}${req.cargo_description ? `\n📦 Contenido: ${req.cargo_description}` : ""}${req.distance_km ? `\n📏 Distancia: ${req.distance_km} km` : ""}\n\nAccede a la app para ver todos los detalles y gestionar el servicio.\n\n¡Mucho éxito!\nEl equipo de ClicyVoy`,
+          body: `Hola ${user?.full_name?.split(" ")[0] || "conductor"},\n\nSe te ha asignado un nuevo servicio.\n\n${service.emoji} ${serviceSummary(req)}\n📍 Recogida: ${req.origin_address}\n${stops.map((s, i) => `🔸 Parada ${i + 1}: ${s.address}\n`).join("")}🏁 Entrega: ${req.destination_address}\n💶 Cobras: ${eur(netIfAccepted(req))} (el cliente paga ${eur(acceptGrossOf(req))})${req.needs_help ? "\n🤝 Ayuda del conductor contratada" : ""}${req.signature_required ? "\n✍️ Firma del receptor obligatoria" : ""}${req.cargo_description ? `\n📦 Contenido: ${req.cargo_description}` : ""}${req.distance_km ? `\n📏 Distancia: ${req.distance_km} km` : ""}\n\nAccede a la app para ver todos los detalles y gestionar el servicio.\n\n¡Mucho éxito!\nEl equipo de ClicyVoy`,
         }).catch(() => {});
       }
 
@@ -325,16 +331,13 @@ export default function DriverRequests() {
                     </span>
                   )}
                 </div>
-                {req.proposed_price != null ? (
-                  <div className="text-right">
-                    <span className="text-xl font-bold text-primary">{Number(req.proposed_price).toFixed(2)}€</span>
-                    <p className="text-[11px] text-muted-foreground">
-                      ofrece el cliente · tarifa {req.estimated_price?.toFixed(2)}€
-                    </p>
-                  </div>
-                ) : (
-                  <span className="text-xl font-bold text-primary">{req.estimated_price?.toFixed(2)}€</span>
-                )}
+                {/* El conductor ve lo que cobra ÉL; el bruto, en pequeño. */}
+                <div className="text-right">
+                  <DriverPay order={req} tariffs={tariffs} gross={acceptGrossOf(req)} cashNote />
+                  {req.proposed_price != null && (
+                    <p className="text-[11px] text-muted-foreground">precio que ofrece el cliente</p>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-2 mb-3">
@@ -403,7 +406,7 @@ export default function DriverRequests() {
                     onClick={() => acceptAtClientPrice.mutate(req.id)}
                     disabled={acceptAtClientPrice.isPending || isUnavailable}
                   >
-                    <Check className="w-4 h-4" /> Aceptar por {Number(req.proposed_price).toFixed(2)}€
+                    <Check className="w-4 h-4" /> Aceptar · cobras {eur(netIfAccepted(req))}
                   </Button>
                   <AppBanner text="¿Quieres contraofertar otro precio?" />
                 </div>

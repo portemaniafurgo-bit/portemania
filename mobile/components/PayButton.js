@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import { useStripe } from "@stripe/stripe-react-native";
 import { confirmPayment, createPaymentIntent } from "../lib/payments";
 import { supabase } from "../lib/supabase";
+import { euro } from "../lib/money";
 import { Body, Button, Caption, Card, ErrorText } from "./ui";
 import { colors } from "../theme";
 
@@ -83,7 +84,10 @@ export default function PayButton({ order, onPaid }) {
     <Card>
       <Body>Pago con tarjeta</Body>
       <Caption>
-        {order.estimated_price != null ? `${order.estimated_price} €` : ""} · {Platform.OS === "ios" ? "tarjeta" : "tarjeta o Google Pay"}
+        {(order.final_price ?? order.estimated_price) != null
+          ? euro(Number(order.final_price ?? order.estimated_price), 2)
+          : ""}{" "}
+        · {Platform.OS === "ios" ? "tarjeta" : "tarjeta o Google Pay"}
       </Caption>
       <ErrorText>{error}</ErrorText>
       <Button title="Pagar ahora" onPress={pay} loading={loading} />

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { useQuery } from "@tanstack/react-query";
 import { useTariffs } from "@/lib/tariffs";
+import { commissionOf, commissionPctOf, driverNetOf, grossOf } from "@/lib/commission";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Euro, Download, Banknote, CreditCard } from "lucide-react";
@@ -43,8 +44,10 @@ export default function AdminFinance() {
     return d && (!from || isAfter(new Date(d), from));
   });
 
-  const commissionPct = (tariffs.commission_pct ?? 15) / 100;
-  const price = (o) => Number(o.final_price || o.estimated_price || 0);
+  // Comisión pedido a pedido: la sellada al asignar conductor (0033) o, si no
+  // tiene, la vigente. Subir la comisión no recalcula liquidaciones pasadas.
+  const livePct = commissionPctOf(null, tariffs);
+  const price = (o) => grossOf(o);
 
   // Liquidación por conductor:
   //  · efectivo: lo cobró el conductor → debe la comisión a la empresa
@@ -53,20 +56,26 @@ export default function AdminFinance() {
   const byDriver = {};
   for (const o of delivered) {
     const key = o.driver_name || "Sin conductor";
-    byDriver[key] ??= { trips: 0, total: 0, cash: 0, card: 0 };
+    byDriver[key] ??= { trips: 0, total: 0, cash: 0, card: 0, driverShare: 0, commission: 0, net: 0, pcts: new Set() };
     const b = byDriver[key];
+    const share = driverNetOf(o, tariffs);
+    const fee = commissionOf(o, tariffs);
     b.trips += 1;
     b.total += price(o);
-    if (o.payment_method === "card") b.card += price(o);
-    else b.cash += price(o);
+    b.driverShare += share;
+    b.commission += fee;
+    b.pcts.add(commissionPctOf(o, tariffs));
+    if (o.payment_method === "card") {
+      b.card += price(o);
+      b.net += share; // lo cobró la empresa: le debe su parte
+    } else {
+      b.cash += price(o);
+      b.net -= fee; // lo cobró él en mano: debe la comisión
+    }
   }
-  const rows = Object.entries(byDriver).map(([driver, b]) => ({
-    driver,
-    ...b,
-    driverShare: b.total * (1 - commissionPct),
-    commission: b.total * commissionPct,
-    net: b.card * (1 - commissionPct) - b.cash * commissionPct,
-  }));
+  const pctLabel = (set) => [...set].sort((a, c) => a - c).map((p) => `${p}%`).join(" / ");
+  const rows = Object.entries(byDriver).map(([driver, b]) => ({ driver, ...b, pctLabel: pctLabel(b.pcts) }));
+  const allPcts = new Set(rows.flatMap((r) => [...r.pcts]));
   const totals = rows.reduce(
     (a, r) => ({ trips: a.trips + r.trips, total: a.total + r.total, cash: a.cash + r.cash, card: a.card + r.card, commission: a.commission + r.commission }),
     { trips: 0, total: 0, cash: 0, card: 0, commission: 0 }
@@ -76,8 +85,8 @@ export default function AdminFinance() {
 
   const exportSettlements = () => {
     downloadCsv(`liquidaciones-${period}-${format(now, "yyyy-MM-dd")}.csv`, [
-      ["Conductor", "Entregas", "Facturado €", "Efectivo €", "Tarjeta €", `Parte conductor (${100 - commissionPct * 100}%) €`, `Comisión (${commissionPct * 100}%) €`, "Neto a liquidar €"],
-      ...rows.map(r => [r.driver, r.trips, r.total.toFixed(2), r.cash.toFixed(2), r.card.toFixed(2), r.driverShare.toFixed(2), r.commission.toFixed(2), r.net.toFixed(2)]),
+      ["Conductor", "Entregas", "Facturado €", "Efectivo €", "Tarjeta €", "Comisión % aplicada", "Parte conductor €", "Comisión €", "Neto a liquidar €"],
+      ...rows.map(r => [r.driver, r.trips, r.total.toFixed(2), r.cash.toFixed(2), r.card.toFixed(2), r.pctLabel, r.driverShare.toFixed(2), r.commission.toFixed(2), r.net.toFixed(2)]),
     ]);
   };
 
@@ -133,7 +142,7 @@ export default function AdminFinance() {
         <div className="bg-card rounded-2xl border border-primary/30 bg-primary/5 p-4">
           <p className="text-xs text-muted-foreground">Comisión empresa</p>
           <p className="text-2xl font-display font-bold text-primary">{totals.commission.toFixed(0)}€</p>
-          <p className="text-xs text-muted-foreground">{(commissionPct * 100).toFixed(0)}% del facturado</p>
+          <p className="text-xs text-muted-foreground">{allPcts.size ? `al ${pctLabel(allPcts)} según el pedido` : `vigente: ${livePct}%`}</p>
         </div>
       </div>
 
@@ -149,6 +158,7 @@ export default function AdminFinance() {
               <th className="p-3 text-right">Tarjeta</th>
               <th className="p-3 text-right">Parte conductor</th>
               <th className="p-3 text-right">Comisión</th>
+              <th className="p-3 text-right">% aplicado</th>
               <th className="p-3 text-right">Neto a liquidar</th>
             </tr>
           </thead>
@@ -162,13 +172,14 @@ export default function AdminFinance() {
                 <td className="p-3 text-right">{r.card.toFixed(2)}€</td>
                 <td className="p-3 text-right">{r.driverShare.toFixed(2)}€</td>
                 <td className="p-3 text-right text-primary">{r.commission.toFixed(2)}€</td>
+                <td className="p-3 text-right text-muted-foreground">{r.pctLabel}</td>
                 <td className={`p-3 text-right font-semibold ${r.net >= 0 ? "text-emerald-600" : "text-amber-600"}`}>
                   {r.net >= 0 ? "Pagarle " : "Nos debe "}{Math.abs(r.net).toFixed(2)}€
                 </td>
               </tr>
             ))}
             {rows.length === 0 && (
-              <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">Sin entregas en {periodLabel}.</td></tr>
+              <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">Sin entregas en {periodLabel}.</td></tr>
             )}
           </tbody>
         </table>
@@ -177,6 +188,7 @@ export default function AdminFinance() {
       <p className="text-xs text-muted-foreground">
         Efectivo: lo cobra el conductor y debe la comisión a la empresa. Tarjeta: lo cobra la empresa y debe su parte al conductor.
         El neto compensa ambas cosas (verde = pagar al conductor, ámbar = el conductor debe a la empresa).
+        Cada servicio usa la comisión con la que se aceptó; cambiar la comisión en Ajustes solo afecta a los servicios que se acepten después.
       </p>
 
       <div className="flex gap-3 flex-wrap">

@@ -16,6 +16,8 @@ import { motion } from "framer-motion";
 import { fetchMyDriverProfile, isDriverProfileIncomplete } from "@/lib/driverProfile";
 import { useTariffs, serviceSummary } from "@/lib/tariffs";
 import { serviceOf } from "@/lib/services";
+import { acceptGrossOf, driverNetOf } from "@/lib/commission";
+import DriverPay from "@/components/driver/DriverPay";
 
 const ADMIN_EMAIL = "renato.0550.calero@gmail.com";
 
@@ -72,9 +74,9 @@ export default function DriverDashboard() {
     const dateStr = j.accepted_at || j.created_date;
     return dateStr && isToday(new Date(dateStr));
   });
-  // Parte del conductor = 100% - comisión de la plataforma (misma fórmula que Ganancias)
-  const driverShare = (100 - (tariffs.commission_pct ?? 15)) / 100;
-  const totalEarnings = completedJobs.reduce((acc, j) => acc + (j.final_price || j.estimated_price || 0) * driverShare, 0);
+  // Parte del conductor pedido a pedido, con la comisión de cada uno (misma
+  // fórmula que Ganancias: src/lib/commission.js).
+  const totalEarnings = completedJobs.reduce((acc, j) => acc + driverNetOf(j, tariffs), 0);
 
   if (profileLoading) {
     return (
@@ -252,7 +254,7 @@ export default function DriverDashboard() {
                       <span className="text-xl">{serviceOf(job).emoji}</span>
                       <StatusBadge status={job.status} />
                     </div>
-                    <span className="font-bold text-foreground">{job.estimated_price?.toFixed(2)}€</span>
+                    <DriverPay order={job} tariffs={tariffs} size="sm" />
                   </div>
                   <div className="space-y-1 text-sm">
                     <p className="text-foreground flex items-center gap-2">
@@ -295,7 +297,7 @@ export default function DriverDashboard() {
                       {serviceSummary(req)}
                     </span>
                   </div>
-                  <span className="font-bold text-lg text-primary">{req.estimated_price?.toFixed(2)}€</span>
+                  <DriverPay order={req} tariffs={tariffs} gross={acceptGrossOf(req)} />
                 </div>
                 <div className="space-y-1 text-sm mb-3">
                   <p className="text-foreground">{req.origin_address}</p>

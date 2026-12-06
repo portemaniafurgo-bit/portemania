@@ -9,7 +9,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import StatusBadge from "@/components/common/StatusBadge";
-import { serviceSummary } from "@/lib/tariffs";
+import { serviceSummary, useTariffs } from "@/lib/tariffs";
+import { commissionOf, driverNetOf } from "@/lib/commission";
+import DriverPay from "@/components/driver/DriverPay";
 import ServiceExtras from "@/components/common/ServiceExtras";
 import SignaturePad from "@/components/driver/SignaturePad";
 import { uploadSignature } from "@/lib/deliveryProof";
@@ -49,6 +51,7 @@ const ADMIN_EMAILS = ["renato.0550.calero@gmail.com", "portemaniafurgo@gmail.com
 export default function ActiveJob() {
   const { id } = useParams();
   const { user } = useAuth();
+  const tariffs = useTariffs();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
@@ -436,6 +439,13 @@ export default function ActiveJob() {
                       ? "A tu móvil, cuando acordéis: antes, durante o al terminar. Confírmalo al recibirlo."
                       : "Lo paga desde su app; no aceptes efectivo."}
               </p>
+              {/* En mano el conductor cobra el bruto y debe la comisión. */}
+              {inHand && !paid && (
+                <p className="text-sm text-amber-900 mt-1">
+                  Tu parte es {driverNetOf(job, tariffs).toFixed(2).replace(".", ",")} €; ClicyVoy descontará{" "}
+                  {commissionOf(job, tariffs).toFixed(2).replace(".", ",")} € en la liquidación.
+                </p>
+              )}
             </div>
           </div>
         );
@@ -488,8 +498,7 @@ export default function ActiveJob() {
             </p>
           </div>
           <div className="text-right">
-            <p className="text-xs text-muted-foreground">Precio</p>
-            <p className="text-lg font-bold text-primary">{job.estimated_price?.toFixed(2)}€</p>
+            <DriverPay order={job} tariffs={tariffs} past={job.status === "delivered"} />
           </div>
         </div>
       </div>

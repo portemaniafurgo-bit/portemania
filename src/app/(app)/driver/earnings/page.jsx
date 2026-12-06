@@ -9,6 +9,7 @@ import { format, startOfMonth, startOfWeek, isAfter } from "date-fns";
 import { es } from "date-fns/locale";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { useTariffs } from "@/lib/tariffs";
+import { commissionPctOf, driverNetOf } from "@/lib/commission";
 
 export default function DriverEarnings() {
   const { user } = useAuth();
@@ -19,18 +20,21 @@ export default function DriverEarnings() {
     queryFn: () => base44.entities.TransportRequest.filter({ driver_id: user?.id, status: "delivered" }, "-created_date", 100),
   });
 
-  // Parte del conductor = 100% - comisión de la plataforma (editable en Ajustes del admin)
-  const commission = (100 - (tariffs.commission_pct ?? 15)) / 100;
-  const totalEarnings = jobs.reduce((acc, j) => acc + (j.final_price || j.estimated_price || 0) * commission, 0);
+  // Parte del conductor, pedido a pedido, con la comisión con la que se
+  // trabajó cada uno (sellada en el pedido desde la 0033; si no, la vigente).
+  // Subir la comisión no cambia lo ya ganado.
+  const net = (j) => driverNetOf(j, tariffs);
+  const totalEarnings = jobs.reduce((acc, j) => acc + net(j), 0);
+  const livePct = commissionPctOf(null, tariffs);
 
   const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
   const monthStart = startOfMonth(new Date());
   const weekEarnings = jobs
     .filter(j => j.created_date && isAfter(new Date(j.created_date), weekStart))
-    .reduce((acc, j) => acc + (j.final_price || j.estimated_price || 0) * commission, 0);
+    .reduce((acc, j) => acc + net(j), 0);
   const monthEarnings = jobs
     .filter(j => j.created_date && isAfter(new Date(j.created_date), monthStart))
-    .reduce((acc, j) => acc + (j.final_price || j.estimated_price || 0) * commission, 0);
+    .reduce((acc, j) => acc + net(j), 0);
 
   // Build chart data - last 7 days
   const chartData = [];
@@ -40,7 +44,7 @@ export default function DriverEarnings() {
     const dayStr = format(date, "yyyy-MM-dd");
     const dayEarnings = jobs
       .filter(j => j.created_date && format(new Date(j.created_date), "yyyy-MM-dd") === dayStr)
-      .reduce((acc, j) => acc + (j.final_price || j.estimated_price || 0) * commission, 0);
+      .reduce((acc, j) => acc + net(j), 0);
     chartData.push({
       day: format(date, "EEE", { locale: es }),
       earnings: Math.round(dayEarnings),
@@ -83,7 +87,7 @@ export default function DriverEarnings() {
 
       {/* Commission info */}
       <div className="bg-primary/5 rounded-2xl border border-primary/20 p-4 text-sm text-muted-foreground">
-        <p>💡 Recibes el <span className="font-bold text-foreground">{100 - (tariffs.commission_pct ?? 15)}%</span> de cada servicio. La comisión de plataforma es del {tariffs.commission_pct ?? 15}%.</p>
+        <p>💡 Hoy recibes el <span className="font-bold text-foreground">{100 - livePct}%</span> de cada servicio nuevo (comisión de plataforma del {livePct}%). Cada servicio ya aceptado conserva la comisión con la que lo aceptaste.</p>
       </div>
     </div>
   );

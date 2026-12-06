@@ -13,6 +13,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { STATUS_LABELS, useOrder } from "../../../lib/orders";
 import { serviceOf } from "../../../lib/services";
 import { euro } from "../../../lib/money";
+import { DEFAULT_TARIFFS, fetchTariffs } from "../../../lib/tariffs";
+import { commissionOf, driverNetOf } from "../../../lib/commission";
 import { geocodeAlbacete } from "../../../lib/eta";
 import { setArrivalTarget, startTracking, stopTracking } from "../../../lib/tracking";
 import { requestForegroundLocation, showIosTrackingDisclosure } from "../../../lib/locationDisclosure";
@@ -132,6 +134,11 @@ export default function TrabajoActivo() {
   const dialog = useDialog();
   const { user } = useAuth();
   const { order, loading, patchOrder } = useOrder(id);
+  // Comisión vigente, solo por si el pedido aún no tiene la suya sellada.
+  const [tariffs, setTariffs] = useState(DEFAULT_TARIFFS);
+  useEffect(() => {
+    fetchTariffs().then(setTariffs).catch(() => {});
+  }, []);
 
   const [profile, setProfile] = useState(null);
   // La última lectura del perfil falló (no es "sin perfil"). profileRetry
@@ -177,6 +184,9 @@ export default function TrabajoActivo() {
   const [fallbackTarget, setFallbackTarget] = useState(null);
   const trackingStarted = useRef(false);
   const [trackingPermissionChecked, setTrackingPermissionChecked] = useState(false);
+  // El seguimiento no arrancó (aviso rechazado, permiso denegado, error): se
+  // ofrece «Activar seguimiento» y se reintenta solo al cambiar de fase.
+  const [trackingFailed, setTrackingFailed] = useState(false);
   // Último fix aceptado para el mapa propio (filtro de lib/geo.js).
   const lastFixRef = useRef(null);
 
@@ -343,22 +353,37 @@ export default function TrabajoActivo() {
   // NO se para: el conductor va a estar en Google Maps, que es justo cuando más
   // falta hace. Se para al terminar, al cancelar o desde el toggle de
   // disponibilidad.
+  const beginTracking = useCallback(async () => {
+    if (!profile?.id || trackingStarted.current) return;
+    trackingStarted.current = true;
+    setTrackingFailed(false);
+    try {
+      await showIosTrackingDisclosure(dialog);
+      const result = await startTracking(profile.id);
+      if (!result.ok) {
+        setError(result.reason);
+        // Sin esto, un «Ahora no» dejaba el seguimiento apagado para todo el
+        // servicio: no se volvía a preguntar ni había forma de reintentarlo.
+        trackingStarted.current = false;
+        setTrackingFailed(true);
+      } else {
+        setError(prev => (prev && /seguimiento|ubicación|Permitir todo el tiempo/.test(prev) ? "" : prev));
+      }
+    } catch {
+      setError("No se pudo iniciar el seguimiento de ubicación.");
+      trackingStarted.current = false;
+      setTrackingFailed(true);
+    } finally {
+      if (Platform.OS === "android") setTrackingPermissionChecked(true);
+    }
+  }, [profile?.id, dialog]);
+
+  // Una vez por fase: el efecto solo vuelve a correr si cambia el estado del
+  // pedido o el perfil, así que un rechazo no provoca un bucle de avisos.
   useEffect(() => {
     const active = order && ["accepted", "in_transit", "picked_up"].includes(order.status);
     if (!active || !profile?.id || trackingStarted.current) return;
-
-    trackingStarted.current = true;
-    (async () => {
-      try {
-        await showIosTrackingDisclosure(dialog);
-        const result = await startTracking(profile.id);
-        if (!result.ok) setError(result.reason);
-      } catch {
-        setError("No se pudo iniciar el seguimiento de ubicación.");
-      } finally {
-        if (Platform.OS === "android") setTrackingPermissionChecked(true);
-      }
-    })();
+    beginTracking();
   }, [order?.status, profile?.id]);
 
   // Destino de la fase actual, para que el seguimiento avise al cliente cuando
@@ -390,6 +415,10 @@ export default function TrabajoActivo() {
   const service = serviceOf(order);
   // Lo pactado manda sobre lo calculado: es lo que va a cobrar.
   const pactado = order.final_price ?? order.estimated_price ?? null;
+  // Lo que cobra el conductor de ese importe (con la comisión de ESTE pedido)
+  // y lo que ClicyVoy descuenta si cobra en mano.
+  const myNet = pactado != null ? driverNetOf(order, tariffs) : null;
+  const myFee = pactado != null ? commissionOf(order, tariffs) : null;
   const step = STEPS.find(s => s.is(order));
   const finished = ["delivered", "cancelled"].includes(order.status);
   // Política de cancelación, la misma que Uber, Bolt o inDrive:
@@ -704,7 +733,7 @@ export default function TrabajoActivo() {
           ) : null}
           <Text style={styles.statusBandService}>
             {service?.label || "Servicio"}
-            {pactado != null ? ` · ${euro(pactado)} pactado` : ""}
+            {pactado != null ? ` · cobras ${euro(myNet, 2)} (el cliente paga ${euro(pactado, 2)})` : ""}
           </Text>
           <Text style={styles.statusBandTitle}>
             {phaseTitle(order) || STATUS_LABELS[order.status] || order.status}
@@ -937,6 +966,12 @@ export default function TrabajoActivo() {
                         ? "A tu móvil, cuando acordéis: antes, durante o al terminar. Confírmalo cuando lo recibas."
                         : "Lo paga desde su app; no aceptes efectivo."}
                 </Caption>
+                {/* En mano cobra el total y debe la comisión: que no se confunda. */}
+                {inHand && !paid && myNet != null ? (
+                  <Caption>
+                    Tu parte es {euro(myNet, 2)}; ClicyVoy descontará {euro(myFee, 2)} en la liquidación.
+                  </Caption>
+                ) : null}
               </View>
             </View>
           );
@@ -1056,6 +1091,10 @@ export default function TrabajoActivo() {
         ) : null}
 
         <ErrorText>{error}</ErrorText>
+
+        {trackingFailed && !finished ? (
+          <Button title="Activar seguimiento" icon="navigate-outline" variant="plain" onPress={beginTracking} />
+        ) : null}
 
         {profileError && !profile && !finished ? (
           <Card style={{ backgroundColor: colors.warningBg, borderColor: colors.warning }}>

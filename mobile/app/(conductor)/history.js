@@ -8,6 +8,8 @@ import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../lib/auth";
 import { serviceOf } from "../../lib/services";
 import { euro } from "../../lib/money";
+import { DEFAULT_TARIFFS, fetchTariffs } from "../../lib/tariffs";
+import { driverNetOf } from "../../lib/commission";
 import { Ionicons } from "@expo/vector-icons";
 import { Caption, Card, Heading, Loading, Title } from "../../components/ui";
 import EmptyState from "../../components/EmptyState";
@@ -27,11 +29,13 @@ export default function HistorialConductor() {
   const router = useRouter();
   const [jobs, setJobs] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [tariffs, setTariffs] = useState(DEFAULT_TARIFFS);
 
   const load = useCallback(async () => {
+    fetchTariffs().then(setTariffs).catch(() => {});
     const { data } = await supabase
       .from("transport_requests")
-      .select("id, status, service_type, origin_address, destination_address, estimated_price, final_price, delivery_time, created_date, client_rating")
+      .select("id, status, service_type, origin_address, destination_address, estimated_price, final_price, commission_pct, delivery_time, created_date, client_rating")
       .eq("driver_id", user.id)
       .in("status", ["delivered", "cancelled"])
       .order("created_date", { ascending: false })
@@ -107,7 +111,15 @@ export default function HistorialConductor() {
                   </Caption>
                   <Caption>{job.origin_address} → {job.destination_address}</Caption>
                   <View style={styles.row}>
-                    <Text style={styles.price}>{euro(job.final_price || job.estimated_price || 0, 2)}</Text>
+                    {/* Lo que cobró ÉL, con la comisión de ESTE pedido; el total, en pequeño. */}
+                    <View>
+                      <Text style={styles.price}>
+                        {delivered ? `Cobraste ${euro(driverNetOf(job, tariffs), 2)}` : "—"}
+                      </Text>
+                      {delivered ? (
+                        <Caption>el cliente pagó {euro(job.final_price || job.estimated_price || 0, 2)}</Caption>
+                      ) : null}
+                    </View>
                     {job.client_rating ? (
                       <View style={{ flexDirection: "row", gap: 2 }}>
                         {Array.from({ length: job.client_rating }, (_, i) => (

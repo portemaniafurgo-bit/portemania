@@ -4,6 +4,7 @@ import { SERVICE_ICONS } from "./ServiceIcon";
 import TrackingMap from "./TrackingMap";
 import { Button } from "./ui";
 import { euro } from "../lib/money";
+import { netFromGross } from "../lib/commission";
 import { colors, radius, spacing } from "../theme";
 
 /**
@@ -27,10 +28,15 @@ export default function OfferCard({
   onChangeCounter,
   onDetails,
   onDismiss,
+  // Comisión (%) con la que se calcula lo que cobra el conductor: la vigente
+  // (un pedido libre aún no tiene la suya sellada).
+  pct,
 }) {
   const originFloor = floorLabel(order.origin_floors, order.origin_has_lift);
   const destFloor = floorLabel(order.destination_floors, order.destination_has_lift);
   const price = negotiable ? order.proposed_price : order.estimated_price;
+  // El conductor ve lo que cobra ÉL; lo que paga el cliente va en pequeño.
+  const net = netFromGross(price, pct);
 
   return (
     <View style={styles.card}>
@@ -43,8 +49,11 @@ export default function OfferCard({
           <Text style={styles.published}>{publishedLabel}</Text>
         </View>
         <View style={{ alignItems: "flex-end" }}>
-          <Text style={styles.price}>{euro(Number(price), Number.isInteger(Number(price)) ? 0 : 2)}</Text>
-          <Text style={styles.priceLabel}>{negotiable ? "propone el cliente" : "precio cerrado"}</Text>
+          <Text style={styles.priceLabel}>Tú cobras</Text>
+          <Text style={styles.price}>{euro(net, Number.isInteger(net) ? 0 : 2)}</Text>
+          <Text style={styles.priceLabel}>
+            el cliente paga {euro(Number(price), 2)} · {negotiable ? "lo propone él" : "precio cerrado"}
+          </Text>
         </View>
       </View>
 
@@ -120,7 +129,10 @@ export default function OfferCard({
 
       {myOffer ? (
         <View style={styles.myOffer}>
-          <Text style={styles.myOfferText}>Tu contraoferta: {euro(Number(myOffer.amount), 2)}</Text>
+          <Text style={styles.myOfferText}>
+            Tu contraoferta: cobras {euro(netFromGross(myOffer.amount, pct), 2)} (el cliente pagaría{" "}
+            {euro(Number(myOffer.amount), 2)})
+          </Text>
           <Pressable onPress={onChangeCounter} hitSlop={6}>
             <Text style={styles.myOfferLink}>Cambiar</Text>
           </Pressable>
@@ -142,7 +154,7 @@ export default function OfferCard({
 
           <View style={styles.actions}>
           <Button
-            title={negotiable ? `Aceptar por ${euro(Number(price))}` : "Aceptar servicio"}
+            title={negotiable ? `Aceptar · cobras ${euro(net)}` : "Aceptar servicio"}
             loading={busy}
             disabled={blocked}
             onPress={onAccept}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -175,12 +174,11 @@ export default function PartnerScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
-      {/* Formularios de alta y de datos de cobro: el mismo patrón que el chat
-          (en Android la ventana ya se encoge sola con el teclado). */}
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
+      {/* Formularios de alta y de datos de cobro: el mismo arreglo que el chat
+          (components/ChatThread.js). Con la pantalla de borde a borde de
+          Android la ventana NO se encoge sola y el teclado tapaba los campos de
+          abajo: «padding» en los dos sistemas. */}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}

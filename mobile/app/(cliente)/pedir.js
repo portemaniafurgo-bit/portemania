@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { requestForegroundLocation } from "../../lib/locationDisclosure";
 import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
@@ -9,7 +9,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { useAuth } from "../../lib/auth";
-import { supabase } from "../../lib/supabase";
 import { parseScheduledAt, useRequestForm } from "../../lib/useRequestForm";
 import { SERVICE_KEYS, SERVICES } from "../../lib/services";
 import { INCLUDED_HOURS, offerFloor, servicePriceFrom } from "../../lib/tariffs";
@@ -83,6 +82,7 @@ export default function Pedir() {
     loadDraft,
     weightOptions,
     destinationZoneKey,
+    refreshTariffs,
   } = wizard;
 
   const [step, setStep] = useState(0);
@@ -98,13 +98,21 @@ export default function Pedir() {
   // Aire al final de la hoja de direcciones, para que el botón no quede bajo
   // la barra de gestos del móvil.
   const bottomPad = useBottomPadding();
-  // Penalización de una cancelación anterior sin saldar: la suma el servidor al
-  // crear el pedido, pero el cliente tiene que verla antes de publicar.
-  const [pendingFee, setPendingFee] = useState(0);
+  // Penalización de una cancelación anterior: ya NO se suma aquí. El servidor
+  // dejó de cobrarla al crear el pedido (set_request_price de la 0026) y la da
+  // por saldada (0020), así que sumarla prometía un cargo que no existe.
+  // Cobrarla de verdad es una decisión pendiente del negocio.
 
+  // Tarifas frescas al volver a la pestaña y al llegar al resumen: si el admin
+  // cambió precios durante la sesión, el cliente ve los nuevos antes de pedir.
+  useFocusEffect(
+    useCallback(() => {
+      refreshTariffs();
+    }, [refreshTariffs]),
+  );
   useEffect(() => {
-    supabase.rpc("pending_cancellation_fee").then(({ data }) => setPendingFee(Number(data) || 0));
-  }, []);
+    if (step === TOTAL_STEPS - 1) refreshTariffs();
+  }, [step, refreshTariffs]);
 
   // «Repetir pedido» (Mis pedidos) deja el borrador en disco y viene aquí con
   // una marca nueva: esta pestaña ya estaba montada, así que hay que leerlo
@@ -910,30 +918,12 @@ export default function Pedir() {
             />
           </View>
 
-          {/* Deuda de una cancelación anterior: se cobra con este servicio y
-              se avisa ANTES de publicar, no al ver la factura. */}
-          {pendingFee > 0 ? (
-            <View style={[styles.plainCard, { backgroundColor: colors.warningBg }]}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
-                <Ionicons name="alert-circle-outline" size={20} color={colors.warning} />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Title>Penalización pendiente: {euro(pendingFee)}</Title>
-                  <Caption>
-                    De un pedido que cancelaste con el conductor ya en camino. Se suma a este
-                    servicio y queda saldada.
-                  </Caption>
-                </View>
-              </View>
-            </View>
-          ) : null}
-
           <View style={styles.totalBar}>
             <View style={{ flex: 1, gap: 2 }}>
               <Caption>{offer ? "Tu oferta" : "Precio cerrado"}</Caption>
               {offer ? <Caption>cerrado {euro(quote.total)}</Caption> : null}
-              {pendingFee > 0 ? <Caption>+ {euro(pendingFee)} de penalización</Caption> : null}
             </View>
-            <Text style={styles.totalValue}>{euro((offer ?? quote.total) + pendingFee, 2)}</Text>
+            <Text style={styles.totalValue}>{euro(offer ?? quote.total, 2)}</Text>
           </View>
 
           <Pressable onPress={discard}>

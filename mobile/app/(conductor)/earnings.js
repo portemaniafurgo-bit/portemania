@@ -9,6 +9,7 @@ import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../lib/auth";
 import { DEFAULT_TARIFFS, fetchTariffs } from "../../lib/tariffs";
 import { serviceOf } from "../../lib/services";
+import { commissionPctOf, driverNetOf } from "../../lib/commission";
 import { euro, rating1 } from "../../lib/money";
 import { Caption, Card, Loading, Title } from "../../components/ui";
 import { useBottomPadding } from "../../lib/layout";
@@ -17,7 +18,9 @@ import { colors, radius, spacing } from "../../theme";
 /**
  * Ganancias del conductor — MISMA fórmula que la web (driver/earnings):
  * parte del conductor = (final_price || estimated_price) × (100 − comisión)%,
- * MÁS las propinas íntegras (no llevan comisión).
+ * pedido a pedido con la comisión SELLADA en cada pedido (migración 0033; si
+ * no la tiene, la vigente), MÁS las propinas íntegras (no llevan comisión).
+ * Subir la comisión no cambia lo ya ganado.
  *
  * La estructura es la del canvas 3d: total grande arriba, tres cifras (mes,
  * semana, servicios), barras L-D con el total de la semana, la nota del reparto
@@ -39,7 +42,7 @@ export default function Ganancias() {
     const [{ data }, t] = await Promise.all([
       supabase
         .from("transport_requests")
-        .select("id, status, service_type, final_price, estimated_price, tip_amount, created_date, delivery_time, destination_address, client_rating")
+        .select("id, status, service_type, final_price, estimated_price, commission_pct, payment_method, tip_amount, created_date, delivery_time, destination_address, client_rating")
         .eq("driver_id", user.id)
         .in("status", ["delivered", "cancelled"])
         .order("created_date", { ascending: false })
@@ -64,13 +67,11 @@ export default function Ganancias() {
 
   if (jobs === null) return <Loading label="Calculando tus ganancias…" />;
 
-  const commissionPct = tariffs.commission_pct ?? 15;
-  const share = (100 - commissionPct) / 100;
+  // Comisión vigente: solo para el texto de abajo (servicios NUEVOS).
+  const commissionPct = commissionPctOf(null, tariffs);
   // La propina va íntegra: entra sin aplicar comisión.
   const amountOf = j =>
-    j.status === "delivered"
-      ? (j.final_price || j.estimated_price || 0) * share + (j.tip_amount || 0)
-      : 0;
+    j.status === "delivered" ? driverNetOf(j, tariffs) + (Number(j.tip_amount) || 0) : 0;
 
   const delivered = jobs.filter(j => j.status === "delivered");
   const total = delivered.reduce((acc, j) => acc + amountOf(j), 0);
@@ -169,7 +170,10 @@ export default function Ganancias() {
         </Card>
 
         <Caption style={{ textAlign: "center" }}>
-          Recibes el {100 - commissionPct} % de cada servicio. Las propinas son íntegras para ti.
+          Hoy recibes el {100 - commissionPct} % de cada servicio nuevo. Cada servicio ya aceptado
+          conserva la comisión con la que lo aceptaste. Las propinas son íntegras para ti. Si cobras
+          en efectivo o Bizum, cobras el total en mano y ClicyVoy descuenta su comisión en la
+          liquidación.
         </Caption>
 
         {/* Últimos servicios */}
@@ -208,9 +212,14 @@ export default function Ganancias() {
                         ) : null}
                       </View>
                     </View>
-                    <Text style={[styles.jobAmount, cancelled && { color: colors.subtle }]}>
-                      {cancelled ? "—" : euro(amountOf(job), 2)}
-                    </Text>
+                    <View style={{ alignItems: "flex-end" }}>
+                      <Text style={[styles.jobAmount, cancelled && { color: colors.subtle }]}>
+                        {cancelled ? "—" : euro(amountOf(job), 2)}
+                      </Text>
+                      {!cancelled ? (
+                        <Caption>el cliente pagó {euro(Number(job.final_price || job.estimated_price || 0), 2)}</Caption>
+                      ) : null}
+                    </View>
                   </Pressable>
                 </View>
               );

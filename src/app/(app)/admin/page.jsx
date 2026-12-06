@@ -4,6 +4,7 @@ import Link from "next/link";
 import { base44 } from "@/api/base44Client";
 import { useQuery } from "@tanstack/react-query";
 import { useTariffs } from "@/lib/tariffs";
+import { commissionOf, commissionPctOf } from "@/lib/commission";
 import AdminLiveMap from "@/components/admin/AdminLiveMap";
 import StatusBadge from "@/components/common/StatusBadge";
 import {
@@ -65,7 +66,8 @@ export default function AdminDashboard() {
     o => o.status === "delivered" && o.delivery_time && isAfter(new Date(o.delivery_time), monthStart)
   );
   const revenueMonth = deliveredMonth.reduce((acc, o) => acc + (o.final_price || o.estimated_price || 0), 0);
-  const commissionMonth = revenueMonth * ((tariffs.commission_pct ?? 15) / 100);
+  // Pedido a pedido, con la comisión con la que se aceptó cada uno (0033).
+  const commissionMonth = deliveredMonth.reduce((acc, o) => acc + commissionOf(o, tariffs), 0);
   const rated = orders.filter(o => o.client_rating);
   const avgRating = rated.length
     ? (rated.reduce((acc, o) => acc + Number(o.client_rating), 0) / rated.length).toFixed(1)
@@ -110,7 +112,7 @@ export default function AdminDashboard() {
         {!isStaff && (
           <>
             <Kpi icon={Euro} label="Facturado este mes" value={`${revenueMonth.toFixed(0)}€`} sub={`${deliveredMonth.length} entregas`} />
-            <Kpi icon={Euro} label="Comisión plataforma" value={`${commissionMonth.toFixed(0)}€`} sub={`${tariffs.commission_pct ?? 15}% del facturado`} />
+            <Kpi icon={Euro} label="Comisión plataforma" value={`${commissionMonth.toFixed(0)}€`} sub={`vigente: ${commissionPctOf(null, tariffs)}% · cada servicio, la suya`} />
           </>
         )}
         <Kpi icon={Star} label="Valoración media" value={avgRating} sub={`${rated.length} valoraciones`} />

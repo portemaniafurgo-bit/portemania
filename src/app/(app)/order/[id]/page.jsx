@@ -338,7 +338,7 @@ export default function OrderDetail() {
       if (data?.cancellation_fee) {
         toast({
           title: "Pedido cancelado",
-          description: `Queda anotada la penalización de ${Number(data.cancellation_fee).toFixed(2)} €: se aplicará en tu próximo servicio.`,
+          description: `Queda anotada una penalización de ${Number(data.cancellation_fee).toFixed(2)} € por cancelar con el conductor ya en camino.`,
         });
       }
     },
@@ -849,7 +849,7 @@ export default function OrderDetail() {
                 {cancelFee > 0 ? (
                   <span className="block mb-2 font-medium text-foreground">
                     El conductor ya ha salido hacia la recogida, así que cancelar ahora tiene una
-                    penalización de {cancelFee.toFixed(2)} €. Se aplicará en tu próximo servicio.
+                    penalización de {cancelFee.toFixed(2)} €.
                   </span>
                 ) : order.driver_id ? (
                   <span className="block mb-2 font-medium text-foreground">

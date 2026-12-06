@@ -116,6 +116,32 @@ export default function OrderDetail() {
       // su tarjeta sale igual, solo que sin valoración ni distancia.
       const ids = [...new Set((data || []).map(o => o.driver_id).filter(Boolean))];
       if (!ids.length) return;
+
+      // Datos PÚBLICOS (nombre de pila, foto, valoración, servicios hechos) de
+      // los conductores con oferta viva en ESTE pedido (función de la 0033).
+      // La RLS de driver_profiles no deja leer a un conductor aún no asignado,
+      // así que sin esto la tarjeta salía sin foto ni valoración. Si la
+      // función aún no existe (migración sin aplicar), se sigue como antes.
+      const { data: pub, error: pubError } = await supabase.rpc("offer_drivers_public", {
+        p_request_id: id,
+      });
+      if (!active) return;
+      if (!pubError && Array.isArray(pub)) {
+        const map = {};
+        for (const p of pub) {
+          if (!p.driver_id || map[p.driver_id]) continue;
+          map[p.driver_id] = {
+            first_name: p.first_name,
+            photo_url: p.photo_url,
+            rating: p.rating,
+            rating_count: p.rating_count,
+            total_trips: p.total_trips,
+          };
+        }
+        setOfferProfiles(map);
+        return;
+      }
+
       const { data: profiles } = await supabase
         .from("driver_profiles")
         .select("created_by_id, full_name, photo_url, rating, rating_count, vehicle_brand, vehicle_plate, current_lat, current_lng")
@@ -272,7 +298,7 @@ export default function OrderDetail() {
             : "Se cancelará y dejaremos de buscar conductor. No tiene ningún coste.",
       actions: [
         {
-          text: penalty > 0 ? `Cancelar y pagar ${euro(penalty)}` : "Cancelar pedido",
+          text: penalty > 0 ? "Cancelar de todos modos" : "Cancelar pedido",
           style: "destructive",
           onPress: () => reallyCancel(penalty),
         },
@@ -325,7 +351,9 @@ export default function OrderDetail() {
       if (penalty > 0) {
         dialog.show({
           title: "Pedido cancelado",
-          message: `Queda anotada la penalización de ${euro(penalty)}. Te la cobraremos con tu próximo servicio o te escribiremos para resolverlo.`,
+          // Sin prometer cuándo se cobra: hoy el servidor no la suma a ningún
+          // pedido (0026) y cobrarla es una decisión pendiente del negocio.
+          message: `Queda anotada una penalización de ${euro(penalty)} por cancelar con el conductor ya en camino.`,
         });
       }
     } catch (err) {
@@ -494,6 +522,14 @@ export default function OrderDetail() {
               </View>
             </View>
 
+            {/* Petición del dueño: que nadie acepte la primera por prisa. */}
+            <View style={styles.moreOffersNote}>
+              <Ionicons name="people-outline" size={16} color={colors.primary} />
+              <Text style={styles.moreOffersText}>
+                Pueden llegar más ofertas de otros conductores: no tienes que aceptar la primera.
+              </Text>
+            </View>
+
             {priceOffers.length === 0 ? (
               <Card>
                 <Caption>
@@ -504,7 +540,11 @@ export default function OrderDetail() {
             ) : (
               priceOffers.map(offer => {
                 const prof = offerProfiles[offer.driver_id];
-                const name = offer.driver_name || prof?.full_name || "Conductor";
+                // Solo el nombre de pila: el apellido no hace falta para elegir.
+                const name =
+                  prof?.first_name ||
+                  String(offer.driver_name || prof?.full_name || "Conductor").trim().split(/\s+/)[0];
+                const trips = Number.isFinite(Number(prof?.total_trips)) ? Number(prof.total_trips) : null;
                 const acceptsMyPrice = Number(offer.amount) === Number(order.proposed_price);
                 const km = prof
                   ? distanceKm(prof.current_lat, prof.current_lng, order.origin_lat, order.origin_lng)
@@ -528,9 +568,15 @@ export default function OrderDetail() {
                               <Caption>{rating1(prof.rating)}</Caption>
                             </>
                           ) : null}
+                          {trips != null ? (
+                            <Caption>
+                              {prof?.rating ? " · " : ""}
+                              {trips} servicio{trips === 1 ? "" : "s"}
+                            </Caption>
+                          ) : null}
                           {km != null ? (
                             <Caption>
-                              {prof?.rating ? " · " : ""}a {km.toFixed(1).replace(".", ",")} km
+                              {prof?.rating || trips != null ? " · " : ""}a {km.toFixed(1).replace(".", ",")} km
                             </Caption>
                           ) : null}
                         </View>
@@ -556,7 +602,9 @@ export default function OrderDetail() {
                     </View>
 
                     {offer.message ? <Body>«{offer.message}»</Body> : null}
-                    {prof ? (
+                    {/* La furgoneta solo si se conoce (los datos públicos de la
+                        oferta no la incluyen: no se enseña «Furgoneta» a secas). */}
+                    {prof?.vehicle_brand || prof?.vehicle_plate ? (
                       <Caption>
                         {prof.vehicle_brand || "Furgoneta"}
                         {prof.vehicle_plate ? ` · ${prof.vehicle_plate}` : ""}
@@ -701,7 +749,9 @@ export default function OrderDetail() {
           )}
 
         {/* Canvas 1i — «¿Cómo ha ido con Javier?» */}
-        {delivered && !order.client_rating && (
+        {/* Valorar: solo el dueño del pedido, igual que la propina (un
+            conductor o el staff que abre el pedido no debe ver la tarjeta). */}
+        {delivered && isTipper && !order.client_rating && (
           <Card>
             <Title>¿Cómo ha ido con {driverFirst}?</Title>
             <View style={styles.stars}>
@@ -916,6 +966,16 @@ const styles = StyleSheet.create({
   liveBadge: { flexDirection: "row", alignItems: "center", gap: 5 },
   liveDot: { width: 7, height: 7, borderRadius: radius.full, backgroundColor: colors.success },
   liveText: { fontSize: 11.5, fontFamily: "DMSans_500Medium", color: colors.success },
+  moreOffersNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    backgroundColor: colors.primarySoft,
+    borderRadius: radius.md,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  moreOffersText: { flex: 1, fontSize: 13, fontFamily: "DMSans_500Medium", color: colors.foreground },
   offerTop: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   offerAvatar: { width: 44, height: 44, borderRadius: radius.full, backgroundColor: colors.primarySoft },
   offerAvatarEmpty: { alignItems: "center", justifyContent: "center" },

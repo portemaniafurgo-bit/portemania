@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { euro } from "../lib/money";
+import { isCashLike, netFromGross } from "../lib/commission";
 import { useSheetBottomPadding } from "../lib/layout";
 import { Body, Button, Caption, Overline, Title } from "./ui";
 import { colors, radius, spacing } from "../theme";
@@ -13,7 +14,7 @@ import { colors, radius, spacing } from "../theme";
  * a ciegas y descubría al llegar que eran seis cajas y un armario. Aquí están
  * la descripción, las fotos ampliables, las plantas, la ayuda y las notas.
  */
-export default function OfferDetailSheet({ order, service, visible, onClose, onAccept, onCounter, busy, blocked }) {
+export default function OfferDetailSheet({ order, service, visible, onClose, onAccept, onCounter, busy, blocked, pct }) {
   const [zoom, setZoom] = useState(null);
   // iPhone: que los botones no queden bajo la barra de inicio.
   const sheetPad = useSheetBottomPadding(spacing.xl);
@@ -21,6 +22,9 @@ export default function OfferDetailSheet({ order, service, visible, onClose, onA
 
   const negotiable = order.proposed_price != null;
   const price = negotiable ? order.proposed_price : order.estimated_price;
+  // Lo que cobra el conductor (neto, con la comisión vigente) y lo que paga el cliente.
+  const net = netFromGross(price, pct);
+  const fee = Math.round((Number(price) - net) * 100) / 100;
   const floor = (floors, hasLift) =>
     floors ? `${floors}ª ${hasLift ? "con" : "sin"} ascensor` : "A pie de calle";
 
@@ -36,12 +40,26 @@ export default function OfferDetailSheet({ order, service, visible, onClose, onA
             <Caption>Todo lo que ha pedido el cliente</Caption>
           </View>
           <View style={{ alignItems: "flex-end" }}>
-            <Text style={styles.price}>{euro(Number(price), 2)}</Text>
-            <Caption>{negotiable ? "propone el cliente" : "precio cerrado"}</Caption>
+            <Caption>Tú cobras</Caption>
+            <Text style={styles.price}>{euro(net, 2)}</Text>
+            <Caption>
+              el cliente paga {euro(Number(price), 2)} · {negotiable ? "lo propone él" : "precio cerrado"}
+            </Caption>
           </View>
         </View>
 
         <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: spacing.lg, paddingBottom: spacing.lg }}>
+          {/* En mano el conductor cobra el total y debe la comisión. */}
+          {isCashLike(order) ? (
+            <View style={styles.note}>
+              <Overline>{order.payment_method === "bizum" ? "PAGO POR BIZUM" : "PAGO EN EFECTIVO"}</Overline>
+              <Body>
+                Cobras {order.payment_method === "bizum" ? "por Bizum" : "en efectivo"} {euro(Number(price), 2)}; tu
+                parte es {euro(net, 2)} y ClicyVoy descontará {euro(fee, 2)} en la liquidación.
+              </Body>
+            </View>
+          ) : null}
+
           <View style={{ gap: spacing.sm }}>
             <Overline>QUÉ HAY QUE MOVER</Overline>
             {order.cargo_description ? (
@@ -129,7 +147,7 @@ export default function OfferDetailSheet({ order, service, visible, onClose, onA
 
         <View style={{ gap: spacing.sm }}>
           <Button
-            title={negotiable ? `Aceptar por ${euro(Number(price))}` : "Aceptar servicio"}
+            title={negotiable ? `Aceptar · cobras ${euro(net)}` : "Aceptar servicio"}
             loading={busy}
             disabled={blocked}
             onPress={onAccept}
