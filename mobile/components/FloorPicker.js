@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { euro } from "../lib/money";
+import { MAX_FLOORS } from "../lib/pricing";
 import { Caption, Overline } from "./ui";
 import { colors, radius, spacing } from "../theme";
 
@@ -13,7 +14,9 @@ import { colors, radius, spacing } from "../theme";
  * se elige la planta directamente y «Con ascensor» es una opción más: elegir
  * planta ya significa que no hay ascensor.
  */
-const FLOORS = [0, 1, 2, 3, 4, 5];
+// Bajo y de la 1ª a la 8ª: el cliente puede elegir hasta 8 plantas sin
+// ascensor (Renato, nov-2026); `billableFloors` cobra con el mismo tope.
+const FLOORS = Array.from({ length: MAX_FLOORS + 1 }, (_, i) => i);
 
 export default function FloorPicker({ label, hasLift, floors, onChange, pricePerFloor = 15 }) {
   const withLift = hasLift === true;

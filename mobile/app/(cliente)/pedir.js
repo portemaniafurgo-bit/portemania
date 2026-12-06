@@ -539,7 +539,7 @@ export default function Pedir() {
                 service.key === "mini_mudanza"
                   ? "Ej.: sofá de 3 plazas, mesa de comedor con 4 sillas, armario de 2 puertas y 6 cajas medianas"
                   : service.key === "porte_tienda"
-                    ? "Ej.: un colchón de 150 comprado en Conforama, para recoger en tienda"
+                    ? "Ej.: un colchón de 150 y dos almohadas comprados en Conforama, para recoger en tienda"
                     : "Ej.: un sofá de 2 plazas y dos cajas medianas"
               }
               multiline
@@ -551,11 +551,13 @@ export default function Pedir() {
               {service.key === "mini_mudanza"
                 ? "Cuanto más detallada, mejor: el conductor necesita saber qué hay que mover para llevar la furgoneta y el tiempo adecuados."
                 : service.key === "porte_tienda"
-                  ? "Este servicio lleva UN solo bulto: di qué es, en qué tienda se recoge y su tamaño. Si son varios bultos, contrata un porte."
+                  ? `Hasta ${service.maxProducts} productos: di qué son, en qué tienda se recogen y su tamaño. Se entrega a pie de calle y solo se sube al domicilio si hay ascensor. Si son más, contrata un porte.`
                   : "Di qué hay que mover y cuántas piezas son."}
             </Caption>
           </View>
 
+          {/* El envío de paquetes no pide fotos (services.js → hasPhotos). */}
+          {service.hasPhotos && (
           <View style={styles.plainCard}>
             <View style={styles.rowBetween}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
@@ -596,12 +598,13 @@ export default function Pedir() {
               ) : null}
             </View>
           </View>
+          )}
 
           {service.hasHelp && (
             <View style={styles.plainCard}>
               <Toggle
                 label="Ayuda del conductor"
-                description={`Sube y baja contigo · +${service.key === "porte" ? (tariffs.porte_help ?? 12) : tariffs.mudanza_help} €`}
+                description={`Sube y baja contigo · +${service.key === "porte" ? (tariffs.porte_help ?? 15) : tariffs.mudanza_help} €`}
                 value={form.needs_help}
                 onValueChange={v => update("needs_help", v)}
               />
@@ -815,7 +818,7 @@ export default function Pedir() {
                   </Title>
                   <Caption>
                     {[
-                      photos.length ? `${photos.length} foto${photos.length === 1 ? "" : "s"}` : null,
+                      service.hasPhotos && photos.length ? `${photos.length} foto${photos.length === 1 ? "" : "s"}` : null,
                       form.cargo_description,
                     ]
                       .filter(Boolean)

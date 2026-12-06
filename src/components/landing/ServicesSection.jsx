@@ -38,7 +38,7 @@ export default function ServicesSection() {
     },
     porte: {
       price: `${tariffs.porte_base}€`,
-      unit: "precio cerrado",
+      unit: "desde · precio cerrado",
       bullets: [
         "Ideal para muebles y electrodomésticos sueltos",
         "Recogida y entrega a pie de calle",
@@ -49,7 +49,8 @@ export default function ServicesSection() {
       price: `${tariffs.tienda_base}€`,
       unit: "por servicio",
       bullets: [
-        "Entrega con subida a domicilio si hay ascensor",
+        "Hasta 3 productos por servicio",
+        "Entrega a pie de calle; se sube a domicilio solo si hay ascensor",
         "Firma del receptor en la entrega",
         "Pensado para tiendas que quieren automatizar sus repartos",
       ],

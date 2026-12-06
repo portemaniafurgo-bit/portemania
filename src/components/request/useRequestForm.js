@@ -275,7 +275,7 @@ export function useRequestForm({ draft = {}, requireName = true, guest = true } 
         destination_address: form.destination_address,
         stops: form.stops.filter((s) => s.address.trim()),
         cargo_description: form.cargo_description,
-        cargo_photos: photos,
+        cargo_photos: service.hasPhotos === false ? [] : photos,
         items_count: service.hasItemsLimit ? Number(form.items_count) || null : null,
         needs_help: service.hasHelp ? form.needs_help : false,
         help_description: service.hasHelp && form.needs_help ? form.help_description : null,

@@ -40,6 +40,7 @@ export const SERVICES = {
     signatureRequired: false,
     needsRecipient: false,
     needsPhotos: true,
+    hasPhotos: true,
   },
   mini_mudanza: {
     key: "mini_mudanza",
@@ -63,6 +64,7 @@ export const SERVICES = {
     signatureRequired: false,
     needsRecipient: false,
     needsPhotos: true,
+    hasPhotos: true,
   },
   porte_tienda: {
     key: "porte_tienda",
@@ -75,7 +77,7 @@ export const SERVICES = {
     slug: "portes-para-tiendas",
     landingTitle: "Contrata el servicio de entrega para tu negocio",
     landingSubtitle:
-      "Entrega geolocalizada con subida a domicilio y firma del receptor. Sin contratar personal.",
+      "Entrega a pie de calle, con subida a domicilio si hay ascensor, y firma del receptor. Hasta 3 productos por servicio.",
     vehicle: "small",
     priceKey: "tienda_base",
     hasHelp: false,
@@ -88,6 +90,10 @@ export const SERVICES = {
     signatureRequired: true,
     needsRecipient: true,
     needsPhotos: true,
+    hasPhotos: true,
+    // Hasta 3 productos (Renato, nov-2026). El asistente no tiene contador de
+    // productos para este servicio: la condición se explica en los textos.
+    maxProducts: 3,
   },
   paquete: {
     key: "paquete",
@@ -111,6 +117,9 @@ export const SERVICES = {
     signatureRequired: true,
     needsRecipient: true,
     needsPhotos: false,
+    // El envío de paquetes no pide fotos (Renato, nov-2026): ni se enseña el
+    // campo ni se envían fotos que quedaran de otro servicio.
+    hasPhotos: false,
   },
 };
 

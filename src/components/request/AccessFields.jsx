@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
+import { MAX_FLOORS } from "@/lib/pricing";
 
 /**
  * Ascensor y plantas de una dirección.
@@ -57,7 +58,7 @@ export default function AccessFields({ label, hasLift, floors, floorPrice, onCha
                 onChange={(e) => onChange({ floors: Number(e.target.value) })}
                 className="h-10 rounded-xl border border-border bg-background px-3 text-sm font-medium text-foreground"
               >
-                {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
+                {Array.from({ length: MAX_FLOORS }, (_, i) => i + 1).map((n) => (
                   <option key={n} value={n}>
                     {n} planta{n === 1 ? "" : "s"}
                   </option>

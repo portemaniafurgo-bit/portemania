@@ -17,9 +17,9 @@ import { INCLUDED_HOURS } from "@/lib/pricing";
  */
 export const SERVICE_CONTENT = {
   porte: {
-    metaTitle: "Portes en Albacete desde 40€ | Furgoneta con conductor | ClicyVoy",
+    metaTitle: "Portes en Albacete desde 49€ | Furgoneta con conductor | ClicyVoy",
     metaDescription:
-      "Portes rápidos en Albacete para particulares: muebles, electrodomésticos y objetos sueltos. Precio cerrado de 40€, conductor verificado y seguimiento en tiempo real.",
+      "Portes rápidos en Albacete para particulares: muebles, electrodomésticos y objetos sueltos. Desde 49€ con precio cerrado, conductor verificado y seguimiento en tiempo real.",
     keywords: ["portes Albacete", "porte muebles Albacete", "furgoneta con conductor Albacete"],
     intro: [
       "Un porte es el servicio más directo de ClicyVoy: recogemos en un punto de Albacete capital y entregamos en otro, con precio cerrado y sin sorpresas. Es la opción para mover una lavadora, un lavavajillas, un colchón, un sofá o esa compra de Wallapop que no te cabe en el coche.",
@@ -126,7 +126,7 @@ export const SERVICE_CONTENT = {
   porte_tienda: {
     metaTitle: "Portes para tiendas en Albacete | Reparto para tu negocio | ClicyVoy",
     metaDescription:
-      "Servicio de entrega para comercios de Albacete desde 30€: reparto geolocalizado, subida a domicilio y firma del receptor. Automatiza tus entregas sin contratar personal.",
+      "Servicio de entrega para comercios de Albacete por 40€: hasta 3 productos, entrega a pie de calle con subida a domicilio si hay ascensor y firma del receptor. Automatiza tus entregas sin contratar personal.",
     keywords: [
       "reparto para tiendas Albacete",
       "entrega a domicilio comercios Albacete",
@@ -136,6 +136,7 @@ export const SERVICE_CONTENT = {
       "Si tienes una tienda en Albacete y entregas a domicilio, este servicio sustituye a tener repartidor propio. Contratas la entrega cuando la necesitas, sin costes fijos ni vehículo parado.",
       "Trabajamos habitualmente con tiendas de electrodomésticos y muebles. Cada entrega queda geolocalizada y firmada por quien la recibe, así que tienes justificante de la entrega sin llamar a nadie.",
       "También sirve para particulares: si has comprado algo en una tienda y necesitas que te lo lleven a casa, este es el servicio.",
+      "Cada servicio incluye hasta 3 productos. La entrega es a pie de calle; si el edificio tiene ascensor, lo subimos hasta tu puerta.",
     ],
     features: [
       {
@@ -145,8 +146,8 @@ export const SERVICE_CONTENT = {
       },
       {
         icon: "elevator",
-        title: "Subida a domicilio",
-        text: "Incluye subir el producto al piso cuando el edificio tiene ascensor.",
+        title: "Subida si hay ascensor",
+        text: "Se entrega a pie de calle y se sube al piso solo cuando el edificio tiene ascensor.",
       },
       {
         icon: "storefront",
@@ -163,13 +164,13 @@ export const SERVICE_CONTENT = {
       {
         label: "Entrega para tiendas",
         value: `${t.tienda_base}€`,
-        hint: "Por servicio, con subida si hay ascensor",
+        hint: "Por servicio, hasta 3 productos, con subida si hay ascensor",
       },
     ],
     faq: [
       {
         q: "¿Qué diferencia hay con un porte normal?",
-        a: "Este servicio incluye la subida al domicilio del cliente cuando hay ascensor y la firma obligatoria del receptor. El porte se entrega a pie de calle y no lleva firma.",
+        a: "Este servicio lleva hasta 3 productos comprados en tienda, se entrega a pie de calle con subida al domicilio solo si hay ascensor, y la firma del receptor es obligatoria. El porte no lleva firma.",
       },
       {
         q: "Tengo una tienda, ¿puedo tener un acuerdo?",
@@ -185,7 +186,7 @@ export const SERVICE_CONTENT = {
   paquete: {
     metaTitle: "Envío de paquetes en Albacete y Villarrobledo | ClicyVoy",
     metaDescription:
-      "Envía paquetes en Albacete el mismo día desde 4,99€ y a Villarrobledo en 24 horas por 19,99€ hasta 10 kg. Recogida a domicilio y firma del receptor.",
+      "Envía paquetes en Albacete el mismo día desde 7,99€ y a Villarrobledo en 24 horas por 19,99€ hasta 10 kg. Recogida a domicilio y firma del receptor.",
     keywords: [
       "envío de paquetes Albacete",
       "mensajería Albacete",

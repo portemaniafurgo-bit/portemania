@@ -13,9 +13,9 @@ import { SERVICES, resolveServiceKey, serviceOf } from "./services";
  */
 export const DEFAULT_TARIFFS = {
   // Porte — precio cerrado, recogida y entrega a pie de calle
-  porte_base: 40,
+  porte_base: 49, // "portes desde 49 €" (lanzamiento, nov-2026)
   porte_item: 3, // por cada objeto a partir del primero
-  porte_help: 12, // ayuda del conductor en el porte (canvas 1e)
+  porte_help: 15, // ayuda del conductor en el porte (canvas 1e)
   // Mini mudanza — furgoneta grande, 2 h incluidas
   mudanza_base: 99,
   mudanza_extra_hour: 25,
@@ -23,12 +23,12 @@ export const DEFAULT_TARIFFS = {
   mudanza_floor: 15, // por planta sin ascensor, solo con ayuda contratada
   porte_floor: 7, // la planta del porte es más barata que la de la mudanza (01/09)
   mudanza_stop: 20, // por parada intermedia
-  // Portes para tiendas / compra en tienda — con subida y firma
-  tienda_base: 30,
+  // Compra en tienda — a pie de calle (sube solo con ascensor), hasta 3 productos, con firma
+  tienda_base: 40,
   // Envío de paquetes (precio fijo por tramo de peso)
-  pkg_light: 4.99, // 0–9 kg
-  pkg_medium: 7.99, // 10–19 kg
-  pkg_heavy: 9.99, // 20–30 kg
+  pkg_light: 7.99, // 0–9 kg
+  pkg_medium: 9.99, // 10–19 kg
+  pkg_heavy: 11.99, // 20–30 kg
   pkg_villarrobledo: 19.99, // hasta 10 kg, entrega en 24 h
   // Comunes
   commission_pct: 15,
@@ -98,10 +98,17 @@ export function serviceSummary(row) {
 
 const num = (tariffs, key) => Number(tariffs?.[key] ?? DEFAULT_TARIFFS[key]) || 0;
 
+/**
+ * Plantas sin ascensor que el cliente puede elegir (y cobrar) por dirección.
+ * El servidor (compute_quote) sigue topando en 20: ningún cliente puede enviar
+ * más de 8 (web hasta 8, app antigua hasta 5), así que ambos cálculos coinciden.
+ */
+export const MAX_FLOORS = 8;
+
 /** Plantas que se cobran en una dirección: 0 si hay ascensor o no se ha indicado. */
 export function billableFloors(hasLift, floors) {
   if (hasLift !== false) return 0;
-  return Math.max(0, Math.min(20, Number(floors) || 0));
+  return Math.max(0, Math.min(MAX_FLOORS, Number(floors) || 0));
 }
 
 /** Paradas intermedias con dirección escrita. */

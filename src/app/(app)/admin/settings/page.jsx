@@ -42,7 +42,7 @@ const GROUPS = [
   {
     title: "Compra en tienda / portes para tiendas",
     icon: Store,
-    hint: "Entrega con subida a domicilio si hay ascensor y firma del receptor.",
+    hint: "Hasta 3 productos. Entrega a pie de calle, con subida a domicilio solo si hay ascensor, y firma del receptor.",
     fields: [{ key: "tienda_base", label: "Precio por servicio (€)", step: "1" }],
   },
   {

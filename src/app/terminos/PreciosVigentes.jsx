@@ -13,7 +13,7 @@ export default function PreciosVigentes() {
     <>
       <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
         <li>
-          <strong>Porte</strong> — {t.porte_base} €, recogida y entrega a pie de calle en Albacete
+          <strong>Porte</strong> — desde {t.porte_base} €, recogida y entrega a pie de calle en Albacete
           capital.
         </li>
         <li>
@@ -22,16 +22,17 @@ export default function PreciosVigentes() {
         </li>
         <li>
           <strong>Ayuda del conductor</strong> (cargar y descargar junto al cliente) —{" "}
-          {t.porte_help ?? 12} € en porte y {t.mudanza_help} € en mini mudanza. Con ayuda
+          {t.porte_help ?? 15} € en porte y {t.mudanza_help} € en mini mudanza. Con ayuda
           contratada, cada planta sin ascensor añade {t.porte_floor ?? t.mudanza_floor} € por
-          dirección en porte y {t.mudanza_floor} € en mini mudanza.
+          dirección en porte y {t.mudanza_floor} € en mini mudanza, hasta un máximo de 8 plantas por dirección.
         </li>
         <li>
           <strong>Parada intermedia</strong> en mini mudanza — {t.mudanza_stop} € por parada.
         </li>
         <li>
           <strong>Compra en tienda / portes para tiendas</strong> — {t.tienda_base} € por servicio,
-          con subida a domicilio si el edificio tiene ascensor y firma del receptor.
+          hasta 3 productos, con entrega a pie de calle (subida a domicilio solo si el edificio
+          tiene ascensor) y firma del receptor.
         </li>
         <li>
           <strong>Envío de paquetes en Albacete</strong> — {Number(t.pkg_light).toFixed(2)} € hasta

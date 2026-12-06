@@ -285,7 +285,7 @@ export default function RequestWizard({ authenticated = false, user = null }) {
                   service.key === "paquete"
                     ? "Describe el contenido del paquete: qué es, tamaño aproximado, si es frágil…"
                     : service.key === "porte_tienda"
-                      ? "Describe tu compra: qué es, en qué tienda se recoge y su tamaño aproximado. Un solo bulto."
+                      ? "Describe tu compra (hasta 3 productos): qué es, en qué tienda se recoge y su tamaño aproximado."
                       : "Describe qué necesitas transportar: tipo de objetos, cantidad, peso aproximado…"
                 }
                 value={form.cargo_description}
@@ -294,18 +294,33 @@ export default function RequestWizard({ authenticated = false, user = null }) {
               />
             </div>
 
-            <PhotosField
-              photos={f.photos}
-              required={service.needsPhotos}
-              uploading={f.uploading}
-              onUpload={f.uploadPhotos}
-              onRemove={f.removePhoto}
-              hint={
-                service.needsPhotos
-                  ? "Sube fotos de TODO lo que hay que transportar y descríbelo entero: el conductor acepta por lo que ve aquí, y lo que no aparezca puede quedarse sin sitio en la furgoneta."
-                  : "Opcional, pero ayuda al repartidor a identificar el paquete."
-              }
-            />
+            {/* El envío de paquetes no pide fotos (services.js → hasPhotos). */}
+            {service.hasPhotos && (
+              <PhotosField
+                photos={f.photos}
+                required={service.needsPhotos}
+                uploading={f.uploading}
+                onUpload={f.uploadPhotos}
+                onRemove={f.removePhoto}
+                hint={
+                  service.needsPhotos
+                    ? "Sube fotos de TODO lo que hay que transportar y descríbelo entero: el conductor acepta por lo que ve aquí, y lo que no aparezca puede quedarse sin sitio en la furgoneta."
+                    : "Opcional, pero ayuda al repartidor a identificar el paquete."
+                }
+              />
+            )}
+
+            {/* Compra en tienda: las condiciones, antes de pagar (Renato, nov-2026). */}
+            {service.key === "porte_tienda" && (
+              <div className="flex gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                <p className="text-xs text-amber-700">
+                  Hasta <strong>{service.maxProducts} productos</strong> por servicio. La entrega es{" "}
+                  <strong>a pie de calle</strong>: solo se sube al domicilio si el edificio tiene
+                  ascensor.
+                </p>
+              </div>
+            )}
 
             {service.hasHelp && (
               <div className="bg-card rounded-2xl border border-border p-5 space-y-4">
@@ -313,10 +328,10 @@ export default function RequestWizard({ authenticated = false, user = null }) {
                   <div>
                     <p className="text-sm font-medium text-foreground">
                       ¿Necesitas ayuda del conductor?{" "}
-                      {/* 12 € en porte, 39 € solo en mini mudanza: el precio que
+                      {/* 15 € en porte, 39 € solo en mini mudanza: el precio que
                           cobra el servidor (compute_quote) por servicio. */}
                       <span className="text-primary font-semibold">
-                        +{service.key === "porte" ? (tariffs.porte_help ?? 12) : tariffs.mudanza_help}€
+                        +{service.key === "porte" ? (tariffs.porte_help ?? 15) : tariffs.mudanza_help}€
                       </span>
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">
