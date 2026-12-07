@@ -50,6 +50,26 @@ function serviceClient() {
 
 type Admin = ReturnType<typeof serviceClient>;
 
+async function sha256(s: string) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+}
+
+/**
+ * ¿La llamada trae la clave service role? (Igual que en send-email.)
+ * Comparación en tiempo constante: se comparan los SHA-256 (siempre 32 bytes)
+ * con un XOR acumulado, sin salir en el primer byte distinto.
+ */
+async function isServiceRoleCall(req: Request) {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!key) return false;
+  const m = /^Bearer\s+(.+)$/i.exec((req.headers.get("Authorization") || "").trim());
+  const given = m ? m[1].trim() : "";
+  const [a, b] = await Promise.all([sha256(given), sha256(key)]);
+  let diff = given ? 0 : 1;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
 /** Tokens de los usuarios indicados. Sin service role no se leerían: la RLS de
  *  push_tokens solo deja ver los propios. */
 async function tokensFor(admin: Admin, userIds: string[]): Promise<string[]> {
@@ -210,19 +230,36 @@ Deno.serve(async (req: Request) => {
   // que una llamada repetida como mucho reenvía un aviso que ya era cierto. Sin
   // order_id en los datos: las apps viejas, al tocarlo, solo abren la app.
   if (mode === "driver_idle_check" || mode === "driver_idle_off") {
+    // SOLO servidor: los lanza notify_push (0015), que manda «Authorization:
+    // Bearer <service_role_key>» del vault. Desde la app o la web no.
+    if (!(await isServiceRoleCall(req))) return json({ error: "No autorizado" }, 401);
     const since = new Date(Date.now() - 50 * 60 * 1000).toISOString();
     const query = admin.from("driver_profiles").select("email").eq("status", "verified");
     const { data: drivers } =
       mode === "driver_idle_check"
         ? await query.eq("is_available", true).gte("idle_asked_at", since)
         : await query.eq("is_available", false).gte("idle_off_at", since);
-    const emails = (drivers || [])
-      .map((d: { email?: string | null }) => (d.email || "").toLowerCase())
-      .filter(Boolean);
+    const emails = Array.from(
+      new Set(
+        (drivers || [])
+          .map((d: { email?: string | null }) => (d.email || "").trim())
+          .filter(Boolean),
+      ),
+    );
     if (!emails.length) return json({ sent: 0, total: 0 });
 
-    const { data: profs } = await admin.from("profiles").select("id").in("email", emails);
-    const tokens = await tokensFor(admin, (profs || []).map((p: { id: string }) => p.id));
+    // Cuenta de cada conductor por email SIN distinguir mayúsculas (como
+    // docs_expiring): el perfil y la cuenta pueden tenerlo escrito distinto.
+    // ILIKE trata «_», «%» y «*» como comodines: solo sirve para traer
+    // candidatos; la comparación exacta (en minúsculas) se hace aquí.
+    const userIds: string[] = [];
+    for (const email of emails) {
+      const { data: profs } = await admin.from("profiles").select("id, email").ilike("email", email);
+      for (const p of (profs || []) as Array<{ id: string; email?: string | null }>) {
+        if ((p.email || "").trim().toLowerCase() === email.toLowerCase()) userIds.push(p.id);
+      }
+    }
+    const tokens = await tokensFor(admin, userIds);
     return json(
       mode === "driver_idle_check"
         ? await push(

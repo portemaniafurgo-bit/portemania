@@ -441,7 +441,9 @@ export default function ActiveJob() {
             <div className="flex-1">
               <p className="font-heading font-semibold text-foreground">
                 {bizumPlatform
-                  ? "Pagado por Bizum a ClicyVoy: no cobres en mano"
+                  ? paid
+                    ? "Bizum recibido por ClicyVoy"
+                    : "El cliente paga por Bizum a ClicyVoy: no cobres en mano"
                   : paid
                   ? inHand
                     ? "Cobro ya confirmado"

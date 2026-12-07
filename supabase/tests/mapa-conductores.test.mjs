@@ -5,7 +5,11 @@
 //   - como mucho 5 puntos, solo con posición de las últimas 2 h;
 //   - cada punto desplazado 150–250 m de la posición real;
 //   - sin id, nombre ni hora; estable entre llamadas;
-//   - anon y authenticated pueden llamarla.
+//   - anon y authenticated pueden llamarla;
+//   - la sal: se crea al aplicar, no cambia al reaplicar y nadie la lee desde
+//     la web/app; sin ella el desplazamiento NO se reproduce con el id;
+//   - get_public_drivers(): misma lista, pero con ids opacos y estables (no
+//     el id real del perfil).
 //
 // Cómo ejecutarlo:
 //   PGLITE_DIR=<carpeta con @electric-sql/pglite> node supabase/tests/mapa-conductores.test.mjs
@@ -64,6 +68,7 @@ await db.exec(`
   create table public.driver_profiles (
     id uuid primary key default gen_random_uuid(),
     full_name text,
+    vehicle_type text,
     status text not null default 'pending_verification',
     is_available boolean not null default true,
     docs_expired boolean not null default false,
@@ -75,8 +80,24 @@ await db.exec(`
 
 const sql = readFileSync(MIG, 'utf8');
 await db.exec(sql);
+const salt1 = (await su(`select value from public.private_secrets where key = 'map_salt'`)).rows[0]?.value;
 await db.exec(sql);
 check('la migración se aplica dos veces sin error', true);
+const salt2 = (await su(`select value from public.private_secrets where key = 'map_salt'`)).rows[0]?.value;
+check('la sal se crea al aplicar (64 hex) y no cambia al reaplicar',
+  /^[0-9a-f]{64}$/.test(salt1 || '') && salt1 === salt2, { salt1, salt2 });
+async function errorOf(promise) {
+  try {
+    await promise;
+    return null;
+  } catch (e) {
+    return String(e.message || e);
+  }
+}
+const eSaltAnon = await errorOf(asRole('anon', `select value from public.private_secrets`));
+check('anon no puede leer la sal', eSaltAnon !== null, eSaltAnon);
+const eSaltAuth = await errorOf(asRole('authenticated', `select value from public.private_secrets`));
+check('authenticated no puede leer la sal', eSaltAuth !== null, eSaltAuth);
 
 // Datos ficticios alrededor de Albacete.
 const real = [];
@@ -121,6 +142,36 @@ check('los puntos no salen de la posición vieja ni de los que no cuentan',
 
 const again = (await su(`select public.public_available_drivers() as r`)).rows[0].r;
 check('estable entre llamadas (misma hora)', JSON.stringify(again) === JSON.stringify(res));
+
+// Quien conoce el id real (antes lo daba get_public_drivers) e intenta rehacer
+// el desplazamiento SIN la sal (fórmula de la versión anterior) no acierta.
+const sinSal = (await su(`
+  select round((current_lat + (150 + (h2 % 101)) * cos(radians(h1 % 360)) / 111320.0)::numeric, 4) as lat,
+         round((current_lng + (150 + (h2 % 101)) * sin(radians(h1 % 360)) / (111320.0 * cos(radians(current_lat))))::numeric, 4) as lng
+    from (
+      select d.current_lat, d.current_lng,
+             ('x' || substr(h, 1, 8))::bit(32)::bigint as h1,
+             ('x' || substr(h, 9, 8))::bit(32)::bigint as h2
+        from public.driver_profiles d,
+             lateral (select md5(d.id::text || '|' || to_char(date_trunc('hour', now()), 'YYYY-MM-DD"T"HH24')) as h) x
+       where d.current_lat is not null
+    ) q`)).rows.map(r => `${Number(r.lat)},${Number(r.lng)}`);
+const publicados = res.points.map(p => `${Number(p.lat)},${Number(p.lng)}`);
+check('sin la sal, el id no permite rehacer ningún punto publicado',
+  publicados.every(p => !sinSal.includes(p)), { publicados, sinSal });
+
+// ---------- get_public_drivers(): ids opacos ----------
+const realIds = (await su(`select id::text as id from public.driver_profiles`)).rows.map(r => r.id);
+const pub1 = (await asRole('anon', `select id::text as id, name, vehicle_type, lat, lng from public.get_public_drivers()`)).rows;
+const pub2 = (await asRole('authenticated', `select id::text as id from public.get_public_drivers()`)).rows;
+check('get_public_drivers: anon y authenticated la llaman; mismos conductores que antes (verificados y disponibles)',
+  pub1.length === 11 && pub2.length === 11, { anon: pub1.length, auth: pub2.length });
+check('get_public_drivers: ningún id es el id real de un perfil', pub1.every(r => !realIds.includes(r.id)), pub1.map(r => r.id));
+check('get_public_drivers: ids distintos entre sí (sirven de clave de lista)', new Set(pub1.map(r => r.id)).size === pub1.length);
+check('get_public_drivers: ids estables entre llamadas',
+  JSON.stringify(pub1.map(r => r.id).sort()) === JSON.stringify(pub2.map(r => r.id).sort()));
+check('get_public_drivers: mismas columnas que en la 0001',
+  Object.keys(pub1[0]).sort().join() === 'id,lat,lng,name,vehicle_type', Object.keys(pub1[0]));
 
 const asAnon = (await asRole('anon', `select public.public_available_drivers() as r`)).rows[0].r;
 check('anon puede llamarla', asAnon.total === 10);

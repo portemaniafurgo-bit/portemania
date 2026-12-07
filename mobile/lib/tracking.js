@@ -29,6 +29,9 @@ const LAST_FIX_KEY = "driver_last_fix";
 // Última comprobación de «¿sigue haciendo falta el GPS?» (checkStillNeeded).
 const NEED_CHECK_KEY = "driver_tracking_need_check";
 const NEED_CHECK_MS = 5 * 60 * 1000;
+// Ids de los servicios activos vistos en la última comprobación: si luego la
+// lista vuelve vacía, se releen uno a uno antes de parar (hasActiveJob).
+const TRACKED_JOBS_KEY = "driver_tracking_jobs";
 // Versión de las opciones de captura. Si un conductor está a mitad de servicio
 // cuando llega una actualización, el seguimiento ya está arrancado con las
 // opciones viejas: al ver otra versión se le pasan las nuevas (startTracking).
@@ -164,30 +167,70 @@ async function maybeNotifyArrival(position) {
     .catch(() => {});
 }
 
+async function readArrivalTarget() {
+  try {
+    const raw = await AsyncStorage.getItem(ARRIVAL_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null; // marca ilegible: como si no hubiera
+  }
+}
+
+const STARTED_STATUSES = ["in_transit", "picked_up"];
+
+/**
+ * El destino guardado es de OTRO servicio: ¿hay que respetarlo? Sí si ese
+ * servicio sigue activo (lib/activeJobs.js) y no va por detrás de este (un
+ * servicio ya empezado manda sobre uno solo aceptado). Si no se puede saber
+ * (sin red, sin sesión), tampoco se pisa.
+ */
+async function otherTargetWins(otherId, orderId) {
+  try {
+    const { data, error } = await supabase
+      .from("transport_requests")
+      .select("id, status, scheduled_at, agreed_start_at, agreed_start_status")
+      .in("id", [otherId, orderId]);
+    if (error || !data) return true;
+    const mine = data.find(row => row.id === orderId);
+    const other = data.find(row => row.id === otherId);
+    if (!mine) return true; // ni el mío se ve: sesión dudosa, no se toca
+    if (!other || !isActiveJob(other)) return false; // ya no es mío o ya no está en marcha
+    const rank = job => (STARTED_STATUSES.includes(job.status) ? 1 : 0);
+    return rank(other) >= rank(mine);
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Fija a qué punto se está yendo, para el aviso de llegada. Lo llama la
- * pantalla del servicio cada vez que cambia la fase (a recoger / a entregar).
+ * pantalla del servicio cada vez que cambia la fase (a recoger / a entregar),
+ * y solo con el servicio ACTIVO. Hay un único destino para todo el móvil: no
+ * se pisa el de otro servicio que siga en marcha (ver otherTargetWins).
  */
 export async function setArrivalTarget(orderId, target, phase) {
   if (!orderId || !target?.lat) {
     await AsyncStorage.removeItem(ARRIVAL_KEY).catch(() => {});
     return;
   }
-  const current = await AsyncStorage.getItem(ARRIVAL_KEY).catch(() => null);
-  // Si ya está fijado ESTE destino, no se toca: reescribirlo reactivaría un
-  // aviso ya enviado en la misma fase.
-  if (current) {
-    try {
-      const parsed = JSON.parse(current);
-      if (parsed.orderId === orderId && parsed.phase === phase) return;
-    } catch {
-      /* marca ilegible: se reescribe */
-    }
+  const current = await readArrivalTarget();
+  if (current?.orderId) {
+    // Si ya está fijado ESTE destino, no se toca: reescribirlo reactivaría un
+    // aviso ya enviado en la misma fase.
+    if (current.orderId === orderId && current.phase === phase) return;
+    if (current.orderId !== orderId && (await otherTargetWins(current.orderId, orderId))) return;
   }
   await AsyncStorage.setItem(
     ARRIVAL_KEY,
     JSON.stringify({ orderId, lat: target.lat, lng: target.lng, phase }),
   ).catch(() => {});
+}
+
+/** Quita el destino de llegada SOLO si es de este servicio (no el de otro). */
+export async function clearArrivalTarget(orderId) {
+  if (!orderId) return;
+  const current = await readArrivalTarget();
+  if (current?.orderId === orderId) await AsyncStorage.removeItem(ARRIVAL_KEY).catch(() => {});
 }
 
 let lastForcedRefreshAt = 0;
@@ -434,6 +477,7 @@ export async function stopTracking() {
   await AsyncStorage.removeItem(PROFILE_KEY);
   await AsyncStorage.removeItem(OPTIONS_VERSION_KEY).catch(() => {});
   await AsyncStorage.removeItem(NEED_CHECK_KEY).catch(() => {});
+  await AsyncStorage.removeItem(TRACKED_JOBS_KEY).catch(() => {});
   recentSpeeds = [];
   await clearLastFix();
 }
@@ -442,31 +486,78 @@ export async function stopTracking() {
  * Para el seguimiento SOLO si no queda otro servicio mío que lo necesite.
  * Desde que los programados no bloquean, el conductor puede tener varios
  * aceptados: al terminar o cancelar uno, el GPS no debe apagarse si hay otro
- * en marcha o a menos de 60 min (lib/activeJobs.js). Si la consulta falla, se
- * para (lo seguro para la batería); la pantalla del otro servicio lo vuelve a
- * arrancar al abrirla.
+ * en marcha o a menos de 60 min (lib/activeJobs.js). Solo se para con una
+ * respuesta clara (hasActiveJob === false): sin sesión, sin red o con error
+ * sigue, y la comprobación de cada 5 min (checkStillNeeded) lo parará cuando
+ * se pueda confirmar. Apagarlo por error dejaría al cliente de OTRO servicio
+ * en marcha sin furgoneta en el mapa.
  */
 export async function stopTrackingIfIdle(userId) {
-  if ((await hasActiveJob(userId)) === true) return false;
+  if ((await hasActiveJob(userId)) !== false) return false;
   await stopTracking();
   return true;
 }
 
-/** ¿Tengo algún servicio que necesite el GPS? true / false / null (no se sabe). */
+const JOB_FIELDS = "id, status, driver_id, scheduled_at, agreed_start_at, agreed_start_status";
+
+async function readTrackedJobs() {
+  try {
+    const parsed = JSON.parse((await AsyncStorage.getItem(TRACKED_JOBS_KEY)) || "[]");
+    return Array.isArray(parsed) ? parsed.filter(id => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * ¿Tengo algún servicio que necesite el GPS? true / false / null (no se sabe).
+ *
+ * Una lista vacía NO basta para parar: con la sesión caducada la consulta
+ * sale sin usuario, la RLS no deja ver nada y la respuesta llega vacía y sin
+ * error (como en writeFix). Por eso se apuntan los servicios activos vistos
+ * (TRACKED_JOBS_KEY) y, si la lista vuelve vacía, se relee cada uno por id:
+ *   · alguno sigue activo y mío → true (no se para);
+ *   · todos llegan y ya no están activos o ya no son míos → false;
+ *   · alguno no llega (sesión dudosa, o ya no lo puedo ver) → solo se da por
+ *     terminado si la sesión está viva de verdad: se lee mi propio perfil
+ *     (PROFILE_KEY); si no sale, null (no se para).
+ * Sin servicios apuntados, la misma comprobación de sesión decide.
+ */
 async function hasActiveJob(userId) {
   if (!userId) return null;
   try {
     const { data, error } = await supabase
       .from("transport_requests")
-      .select("id, status, scheduled_at, agreed_start_at, agreed_start_status")
+      .select(JOB_FIELDS)
       .eq("driver_id", userId)
       .in("status", ACTIVE_STATUSES)
       .limit(20);
     if (error) return null;
-    return (data || []).some(job => isActiveJob(job));
+    const active = (data || []).filter(job => isActiveJob(job));
+    if (active.length) {
+      await AsyncStorage.setItem(TRACKED_JOBS_KEY, JSON.stringify(active.map(job => job.id))).catch(() => {});
+      return true;
+    }
+
+    const tracked = await readTrackedJobs();
+    if (tracked.length) {
+      const { data: rows, error: err } = await supabase.from("transport_requests").select(JOB_FIELDS).in("id", tracked);
+      if (err || !rows) return null;
+      if (rows.some(job => job.driver_id === userId && isActiveJob(job))) return true;
+      if (rows.length === tracked.length) return false;
+    }
+    return (await sessionIsLive()) ? false : null;
   } catch {
     return null;
   }
+}
+
+/** ¿La sesión funciona de verdad? Se lee la fila de mi perfil de conductor. */
+async function sessionIsLive() {
+  const profileId = await AsyncStorage.getItem(PROFILE_KEY).catch(() => null);
+  if (!profileId) return false;
+  const { data, error } = await supabase.from("driver_profiles").select("id").eq("id", profileId).limit(1);
+  return !error && !!data?.length;
 }
 
 /**

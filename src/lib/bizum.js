@@ -38,7 +38,7 @@ export function bizumInfo(order, bizum) {
     clientLine: toPlatform
       ? `Paga por Bizum al ${phone || "número de ClicyVoy"} indicando la referencia del pedido${ref ? ` (${ref})` : ""}.`
       : "Bizum al conductor · antes, durante o al final",
-    driverLine: "Pagado por Bizum a ClicyVoy: no cobres en mano.",
+    driverLine: "El cliente paga por Bizum a ClicyVoy: no cobres en mano.",
   };
 }
 

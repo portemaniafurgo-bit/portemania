@@ -100,6 +100,10 @@ create table if not exists public.order_phase_emails (
   primary key (request_id, phase, round)
 );
 
+-- Si la tabla ya existía de una versión anterior de esta migración (sin la
+-- columna), «create table if not exists» no la añade.
+alter table public.order_phase_emails add column if not exists attempts integer not null default 1;
+
 comment on table public.order_phase_emails is
   'Correos de fase enviados al cliente (0032). La Edge Function send-email reclama aquí cada (pedido, fase, ronda) con claim_phase_email antes de enviar: un correo por fase como máximo. Solo service role.';
 

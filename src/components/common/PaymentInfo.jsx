@@ -20,7 +20,7 @@ export function paymentInfo(order, bizum) {
     return {
       collect: false,
       icon: isPaid ? CheckCircle2 : Smartphone,
-      title: "Pagado por Bizum a ClicyVoy",
+      title: isPaid ? "Bizum recibido por ClicyVoy" : "El cliente paga por Bizum a ClicyVoy",
       detail: isPaid
         ? "ClicyVoy ya lo ha recibido: no cobres en mano"
         : "No cobres en mano: el cliente paga a ClicyVoy (pendiente de confirmar)",

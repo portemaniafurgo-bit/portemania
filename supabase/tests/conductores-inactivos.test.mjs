@@ -10,7 +10,14 @@
 //   - si responde (abre la app) no se le apaga y la marca se borra;
 //   - no toca a quien tiene un servicio en marcha, ni a no verificados;
 //   - de madrugada no hace nada;
-//   - touch_driver_activity: solo su perfil (por email), y anon no puede.
+//   - touch_driver_activity: solo su perfil (por email), y anon no puede;
+//   - siembra al aplicar: los perfiles que ya existían arrancan con
+//     last_active_at = ahora y la primera pasada no les pregunta;
+//   - interruptor: ponerse «disponible» (cualquier versión de app/web) cuenta
+//     como actividad y borra la pregunta; un usuario no puede escribir a mano
+//     last_active_at / idle_asked_at / idle_off_at;
+//   - cuentan como actividad los mensajes de chat, los descartes y las
+//     contraofertas (lo que escriben las apps viejas con la app abierta).
 //
 // Cómo ejecutarlo:
 //   PGLITE_DIR=<carpeta con @electric-sql/pglite> node supabase/tests/conductores-inactivos.test.mjs
@@ -81,6 +88,10 @@ const U = {
   d: '00000000-0000-0000-0000-00000000000d', // con servicio en marcha
   e: '00000000-0000-0000-0000-00000000000e', // no verificado
   f: '00000000-0000-0000-0000-00000000000f', // activo por aceptar pedido
+  g: '00000000-0000-0000-0000-000000000001', // activo por mensaje de chat
+  h: '00000000-0000-0000-0000-000000000002', // activo por descartar una oferta
+  i: '00000000-0000-0000-0000-000000000003', // activo por contraoferta
+  s: '00000000-0000-0000-0000-000000000005', // perfil que ya existía al aplicar
   admin: '00000000-0000-0000-0000-0000000000a1',
 };
 
@@ -98,6 +109,9 @@ await db.exec(`
   $$;
   create function auth.uid() returns uuid language sql stable as $$
     select nullif(auth.jwt() ->> 'sub', '')::uuid
+  $$;
+  create function auth.role() returns text language sql stable as $$
+    select nullif(auth.jwt() ->> 'role', '')
   $$;
   grant execute on all functions in schema auth to anon, authenticated, service_role;
 
@@ -126,6 +140,30 @@ await db.exec(`
     phase_changed_at timestamptz,
     delivery_time timestamptz
   );
+  create table public.chat_messages (
+    id uuid primary key default gen_random_uuid(),
+    created_date timestamptz not null default now(),
+    request_id uuid,
+    sender_id uuid,
+    message text not null default ''
+  );
+  create table public.driver_dismissals (
+    driver_id uuid not null,
+    request_id uuid not null,
+    created_date timestamptz not null default now(),
+    primary key (driver_id, request_id)
+  );
+  create table public.price_offers (
+    id uuid primary key default gen_random_uuid(),
+    request_id uuid,
+    driver_id uuid not null,
+    amount numeric not null default 10,
+    created_date timestamptz not null default now(),
+    updated_date timestamptz not null default now()
+  );
+  -- Como en producción: la app escribe su perfil como authenticated (aquí sin
+  -- RLS; lo que se prueba es el trigger).
+  grant select, update on public.driver_profiles to authenticated;
 
   create table public.push_calls (id serial primary key, mode text not null, order_id uuid);
   create function public.notify_push(p_mode text, p_order_id uuid default null)
@@ -155,10 +193,22 @@ await db.exec(`
   $$;
 `);
 
+// «s»: perfil que ya existía antes de aplicar, verificado, disponible y sin
+// ninguna actividad desde hace 30 días. Sin siembra, la primera pasada le
+// preguntaría (y 2 h después lo apagaría).
+await su(`insert into auth.users values ($1, 's@x.test')`, [U.s]);
+await su(`insert into public.profiles values ($1, 's@x.test', 'driver')`, [U.s]);
+await su(`insert into public.driver_profiles (created_date, email, status, is_available)
+          values (now() - interval '30 days', 's@x.test', 'verified', true)`);
+
 const sql = readFileSync(MIG, 'utf8');
 await db.exec(sql);
+const seed1 = (await su(`select last_active_at, now() - last_active_at < interval '1 minute' as fresh from public.driver_profiles where email = 's@x.test'`)).rows[0];
 await db.exec(sql);
 check('la migración se aplica dos veces sin error', true);
+const seed2 = (await su(`select last_active_at from public.driver_profiles where email = 's@x.test'`)).rows[0];
+check('siembra: el perfil que ya existía arranca con last_active_at = ahora', seed1?.fresh === true, seed1);
+check('siembra: reaplicar no la mueve', String(seed1?.last_active_at) === String(seed2?.last_active_at), { seed1, seed2 });
 const job = (await su(`select schedule, command from cron.jobs where name = 'check-idle-drivers'`)).rows[0];
 check('job horario programado', job?.schedule === '20 * * * *' && job.command.includes('check_idle_drivers'), job);
 
@@ -175,7 +225,11 @@ for (const [k, email] of Object.entries({ a: 'a@x.test', b: 'b@x.test', c: 'c@x.
   await su(`insert into auth.users values ($1, $2)`, [U[k], email]);
   await su(`insert into public.profiles values ($1, $2, $3)`, [U[k], email, k === 'admin' ? 'admin' : 'driver']);
 }
-for (const k of ['a', 'b', 'c', 'd', 'e', 'f']) {
+for (const [k, email] of Object.entries({ g: 'g@x.test', h: 'h@x.test', i: 'i@x.test' })) {
+  await su(`insert into auth.users values ($1, $2)`, [U[k], email]);
+  await su(`insert into public.profiles values ($1, $2, 'driver')`, [U[k], email]);
+}
+for (const k of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) {
   await su(`insert into public.driver_profiles (created_date, created_by_id, email, status, is_available)
             values ($1, $2, $3, $4, true)`, [old, U.admin, `${k}@x.test`, k === 'e' ? 'pending_verification' : 'verified']);
 }
@@ -189,6 +243,12 @@ await su(`update public.driver_profiles set location_updated_at = $1 where email
 await su(`insert into public.transport_requests (driver_id, status, accepted_at, phase_changed_at) values ($1, 'in_transit', $2, $2)`, [U.d, await at('-2 days')]);
 // f: aceptó un pedido hace 5 h.
 await su(`insert into public.transport_requests (driver_id, status, accepted_at) values ($1, 'accepted', $2)`, [U.f, await at('-5 hours')]);
+// g: escribió en un chat hace 2 h (app vieja abierta).
+await su(`insert into public.chat_messages (sender_id, created_date) values ($1, $2)`, [U.g, await at('-2 hours')]);
+// h: descartó una oferta hace 4 h.
+await su(`insert into public.driver_dismissals (driver_id, request_id, created_date) values ($1, gen_random_uuid(), $2)`, [U.h, await at('-4 hours')]);
+// i: hizo una contraoferta hace 6 h.
+await su(`insert into public.price_offers (driver_id, created_date, updated_date) values ($1, $2, $2)`, [U.i, await at('-6 hours')]);
 
 // ---------- de madrugada no hace nada ----------
 const night = await run('-9 hours'); // 03:00
@@ -203,6 +263,10 @@ check('c (posición hace 1 h): no se le pregunta', !(await prof('c@x.test')).idl
 check('d (servicio en marcha): no se le pregunta', !(await prof('d@x.test')).idle_asked_at);
 check('e (no verificado): no se le pregunta', !(await prof('e@x.test')).idle_asked_at);
 check('f (aceptó un pedido hace 5 h): no se le pregunta', !(await prof('f@x.test')).idle_asked_at);
+check('g (mensaje de chat hace 2 h): no se le pregunta', !(await prof('g@x.test')).idle_asked_at);
+check('h (descartó una oferta hace 4 h): no se le pregunta', !(await prof('h@x.test')).idle_asked_at);
+check('i (contraoferta hace 6 h): no se le pregunta', !(await prof('i@x.test')).idle_asked_at);
+check('s (ya existía al aplicar, sembrado): la primera pasada no le pregunta', !(await prof('s@x.test')).idle_asked_at);
 check('un push driver_idle_check', JSON.stringify(await calls()) === '["driver_idle_check"]', await calls());
 
 // ---------- una hora después: ni se repite la pregunta ni se apaga ----------
@@ -244,6 +308,41 @@ check('respondió tras la pregunta: sigue disponible y sin marca', r5.off === 0 
 await su(`update public.driver_profiles set idle_asked_at = $1 where email = 'd@x.test'`, [await at('-3 hours')]);
 const r6 = await run();
 check('con servicio en marcha no se apaga aunque tenga la marca', (await prof('d@x.test')).is_available === true, r6);
+
+// ---------- un usuario no escribe a mano las marcas ----------
+const c0 = await prof('c@x.test');
+await as(U.c, `update public.driver_profiles
+                  set last_active_at = '2099-01-01', idle_asked_at = now(), idle_off_at = now()
+                where email = 'c@x.test'`);
+const c1 = await prof('c@x.test');
+check('un usuario no puede escribir last_active_at / idle_asked_at / idle_off_at',
+  String(c1.last_active_at) === String(c0.last_active_at) && !c1.idle_asked_at && !c1.idle_off_at, { c0, c1 });
+
+// ---------- interruptor: ponerse «disponible» es actividad ----------
+// «a» fue apagado por inactividad hace 1 h, sin actividad en 3 días; vuelve a
+// ponerse disponible desde una app VIEJA (update directo de is_available).
+const offAt = await at('-1 hour');
+await su(`update public.driver_profiles
+             set is_available = false, idle_asked_at = $1, idle_off_at = $1, last_active_at = $2
+           where email = 'a@x.test'`, [offAt, await at('-3 days')]);
+await as(U.a, `update public.driver_profiles set is_available = true where email = 'a@x.test'`);
+const s1 = (await su(`select is_available, idle_asked_at, idle_off_at,
+                             now() - last_active_at < interval '1 minute' as fresh
+                        from public.driver_profiles where email = 'a@x.test'`)).rows[0];
+check('interruptor a «disponible»: last_active_at = ahora y sin pregunta pendiente',
+  s1.is_available === true && s1.fresh === true && !s1.idle_asked_at, s1);
+check('interruptor a «disponible»: idle_off_at se conserva (histórico)', String(s1.idle_off_at) === String(new Date(offAt)), s1);
+await run();
+check('tras el interruptor, la siguiente pasada no le pregunta ni le apaga',
+  (await prof('a@x.test')).is_available === true && !(await prof('a@x.test')).idle_asked_at);
+// Seguir «disponible» (true → true) no es ponerse disponible: no marca nada.
+await su(`update public.driver_profiles set last_active_at = $1 where email = 'a@x.test'`, [await at('-2 days')]);
+const before = (await prof('a@x.test')).last_active_at;
+await as(U.a, `update public.driver_profiles set is_available = true where email = 'a@x.test'`);
+check('true → true no cuenta como ponerse disponible', String((await prof('a@x.test')).last_active_at) === String(before));
+// El servidor (postgres) sí puede escribir las marcas.
+await su(`update public.driver_profiles set idle_asked_at = $1 where email = 'a@x.test'`, [await at('-1 hour')]);
+check('el servidor sí puede escribir las marcas', !!(await prof('a@x.test')).idle_asked_at);
 
 console.log(`\n${ok} OK, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

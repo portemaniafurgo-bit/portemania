@@ -18,6 +18,7 @@ import { es } from "date-fns/locale";
 import { supabase } from "../../../lib/supabase";
 import { useAuth } from "../../../lib/auth";
 import { STATUS_FLOW, STATUS_LABELS, useDriverLocation, useOrder } from "../../../lib/orders";
+import { isActiveJob, isUpcomingJob } from "../../../lib/activeJobs";
 import { serviceOf } from "../../../lib/services";
 import { euro, rating1 } from "../../../lib/money";
 import { Body, Button, Caption, Card, Field, Heading, Loading, Title } from "../../../components/ui";
@@ -81,9 +82,15 @@ export default function OrderDetail() {
   const { order, driver, loading, patchOrder } = useOrder(id);
   // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
   const bizum = useBizum();
+  const [now, setNow] = useState(Date.now());
+  // Privacidad con programados: la posición del conductor solo se pide y se
+  // enseña si el servicio está ACTIVO (lib/activeJobs.js: en marcha, o
+  // aceptado sin hora o a menos de 60 min). En uno programado para más tarde
+  // el conductor puede estar con otro cliente: no se le sigue.
+  const liveTracking = isActiveJob(order, now);
   // Sondeo de rescate solo con el pedido en curso; el historial no sondea.
-  const driverLocation = useDriverLocation(driver, {
-    active: ["accepted", "in_transit", "picked_up"].includes(order?.status),
+  const driverLocation = useDriverLocation(liveTracking ? driver : null, {
+    active: liveTracking,
   });
   const [rating, setRating] = useState(0);
   const [review, setReview] = useState("");
@@ -97,7 +104,6 @@ export default function OrderDetail() {
   const [priceOffers, setPriceOffers] = useState([]);
   const [offerProfiles, setOfferProfiles] = useState({});
   const [negotiating, setNegotiating] = useState(false);
-  const [now, setNow] = useState(Date.now());
   // Canvas 1h: en pedido activo el mapa llena la pantalla y la hoja pinta
   // ETA/frescura por su cuenta (TrackingMap se los pasa por onInfo).
   const [mapInfo, setMapInfo] = useState({ route: null, freshness: null });
@@ -180,6 +186,17 @@ export default function OrderDetail() {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [searching]);
+
+  // Programado para más tarde: se mira cada minuto si ya toca enseñar el mapa.
+  // Con el MISMO reloj que liveTracking: si no, un pedido aceptado con la
+  // pantalla ya abierta podía quedarse sin mapa.
+  const upcoming = isUpcomingJob(order, now);
+  useEffect(() => {
+    if (!upcoming) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, [upcoming]);
 
   const acceptOffer = async offerId => {
     setNegotiating(true);
@@ -421,7 +438,7 @@ export default function OrderDetail() {
       >
         {/* Canvas 1h — pedido EN CURSO: el mapa llena la parte alta a sangre
             y la hoja monta encima con asa; ETA y frescura viven en la hoja. */}
-        {active && (
+        {active && liveTracking && (
           <View style={styles.fullMapWrap}>
             <TrackingMap
               driverLocation={driverLocation}
@@ -434,13 +451,15 @@ export default function OrderDetail() {
         )}
 
         {active && (
-          <Card style={styles.sheet}>
-            <View style={styles.sheetHandle} />
+          <Card style={liveTracking ? styles.sheet : undefined}>
+            {liveTracking ? <View style={styles.sheetHandle} /> : null}
             <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
               <ServiceIcon serviceKey={service?.key} size={38} />
               <View style={{ gap: 2, flex: 1 }}>
                 <Title>{STATUS_LABELS[order.status] || order.status}</Title>
-                {mapInfo.route ? (
+                {!liveTracking ? (
+                  <Caption>Verás a tu conductor en el mapa cuando se acerque la hora</Caption>
+                ) : mapInfo.route ? (
                   <Caption>
                     Llega a {target.label} en ~{mapInfo.route.minutes} min · {mapInfo.route.km} km
                   </Caption>
@@ -458,7 +477,7 @@ export default function OrderDetail() {
               </Text>
             </Pressable>
 
-            {mapInfo.freshness ? (
+            {liveTracking && mapInfo.freshness ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
                 <View
                   style={[

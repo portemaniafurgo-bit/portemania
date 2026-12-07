@@ -13,6 +13,7 @@ import {
 import { useState } from "react";
 import { canSeePartnerProgram, useIsPartner, useProgramSettings } from "@/lib/partners";
 import { useClientOrderNews } from "@/lib/orderNews";
+import { useDriverActivity } from "@/lib/driverActivity";
 
 const clientNav = [
   { label: "Inicio", icon: Home, path: "/dashboard" },
@@ -89,6 +90,9 @@ export default function AppLayout({ children }) {
   // Pedidos con novedad sin ver (contraoferta, cancelación del conductor,
   // fecha propuesta): número junto a «Mis pedidos». Solo en el menú de cliente.
   const orderNews = useClientOrderNews(user?.id, pathname, roleNav === clientNav);
+  // Zona de conductor abierta = actividad (0035): evita que el job de
+  // inactividad apague a quien trabaja desde la web.
+  useDriverActivity(user?.id, pathname.startsWith("/driver"));
   const navItems = roleNav.filter(
     (item) => (!item.partners || programInstalled) && (!item.partnerEntry || showPartnerEntry),
   );

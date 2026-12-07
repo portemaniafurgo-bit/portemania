@@ -56,7 +56,7 @@ export default function OfferDetailSheet({ order, service, visible, onClose, onA
             <View style={styles.note}>
               <Overline>PAGO POR BIZUM A CLICYVOY</Overline>
               <Body>
-                Pagado por Bizum a ClicyVoy: no cobres en mano. Tu parte es {euro(net, 2)} y te la paga
+                El cliente paga por Bizum a ClicyVoy: no cobres en mano. Tu parte es {euro(net, 2)} y te la paga
                 ClicyVoy, como con tarjeta.
               </Body>
             </View>

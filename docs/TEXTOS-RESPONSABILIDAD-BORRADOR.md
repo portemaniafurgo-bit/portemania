@@ -2,16 +2,20 @@
 
 > **BORRADOR.** Redactado por el equipo técnico (diciembre 2026) a partir de la
 > petición del dueño. No es asesoramiento jurídico. Un abogado debe revisarlo
-> antes de darlo por definitivo; mientras tanto ya se muestra en la web y en la
-> app con esta redacción.
+> antes de darlo por definitivo.
+>
+> Estado: solo los **avisos cortos** se muestran en la web y en la app. Los
+> textos para los **Términos y condiciones** NO están puestos: la página de
+> términos sigue como estaba (publicar la web los habría puesto en vigor sin
+> revisar). Cuando el abogado los apruebe, se añaden donde indica la tabla.
 
-## Dónde aparecen
+## Dónde aparecen (o aparecerán)
 
-| Texto | Dónde |
-| --- | --- |
-| Aviso corto (1 y 2, y 3 en paquetes) | Último paso del pedido, antes del pago: app (`mobile/app/(cliente)/pedir.js`) y web (`src/components/request/RequestWizard.jsx`) |
-| 1 y 2 | Términos y condiciones, apartado 9 «Responsabilidad» (`src/app/terminos/page.js`) |
-| 3 | Términos y condiciones, apartado 5 «Obligaciones del cliente» |
+| Texto | Dónde | Estado |
+| --- | --- | --- |
+| Aviso corto (1 y 2, y 3 en paquetes) | Último paso del pedido, antes del pago: app (`mobile/app/(cliente)/pedir.js`) y web (`src/components/request/RequestWizard.jsx`) | Puesto |
+| 1 y 2 | Términos y condiciones, apartado 9 «Responsabilidad», párrafo nuevo antes del del seguro (`src/app/terminos/page.js`) | Pendiente del abogado |
+| 3 | Términos y condiciones, apartado 5 «Obligaciones del cliente», tras «No transportar artículos ilegales…» | Pendiente del abogado |
 
 ## 1. Solo se presta lo contratado
 

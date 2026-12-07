@@ -17,7 +17,7 @@ import { DEFAULT_TARIFFS, fetchTariffs } from "../../../lib/tariffs";
 import { bizumToPlatform, commissionOf, driverNetOf, isCashLike } from "../../../lib/commission";
 import { useBizum } from "../../../lib/bizum";
 import { geocodeAlbacete } from "../../../lib/eta";
-import { setArrivalTarget, startTracking, stopTrackingIfIdle } from "../../../lib/tracking";
+import { clearArrivalTarget, setArrivalTarget, startTracking, stopTrackingIfIdle } from "../../../lib/tracking";
 import { isActiveJob } from "../../../lib/activeJobs";
 import { phaseDone } from "../../../lib/phases";
 import { requestForegroundLocation, showIosTrackingDisclosure } from "../../../lib/locationDisclosure";
@@ -80,6 +80,25 @@ const STEPS = [
     is: o => o.status === "picked_up" && !!o.arrived_dropoff_at,
   },
 ];
+
+/**
+ * Aviso al cliente de un cambio de fase. La vía normal (el servidor confirmó
+ * la fase) avisa SIEMPRE y lo apunta; la de recuperación (la fase se guardó
+ * pero se perdió la respuesta) solo avisa si este móvil no lo había hecho ya:
+ * sin la marca, un segundo toque cuando el primero ya había avanzado (y
+ * avisado) lo mandaría dos veces. En memoria del módulo: sobrevive a cerrar y
+ * reabrir la pantalla mientras la app siga viva.
+ */
+const phasePushesSent = new Set();
+function sendPhasePush(orderId, phase, { onlyIfNotSent = false } = {}) {
+  if (!orderId) return;
+  const key = `${orderId}:${phase}`;
+  if (onlyIfNotSent && phasePushesSent.has(key)) return;
+  phasePushesSent.add(key);
+  supabase.functions
+    .invoke("send-push", { body: { mode: "status_changed", order_id: orderId } })
+    .catch(() => {});
+}
 
 /** Qué está haciendo ahora mismo, para la banda de estado. */
 function phaseTitle(order) {
@@ -411,9 +430,13 @@ export default function TrabajoActivo() {
 
   // Una vez por fase: el efecto solo vuelve a correr si cambia el estado del
   // pedido o el perfil, así que un rechazo no provoca un bucle de avisos.
-  // Un servicio aceptado para más adelante (programado a más de 60 min) aún no
-  // comparte posición: ni gasta batería ni enseña al cliente dónde está el
-  // conductor horas antes. Se revisa cada minuto por si llega la hora.
+  // Un servicio aceptado para más adelante (programado a más de 60 min) no
+  // ARRANCA el seguimiento por sí solo (no gasta batería por él). Ojo: la
+  // posición es una por conductor, no por servicio; si el GPS ya corre por
+  // otro servicio en marcha, se escribe igual, y el servidor no impide que el
+  // cliente del programado la lea (solo lo evitan las pantallas nuevas del
+  // cliente, que no enseñan el mapa hasta que se acerca la hora). Se revisa
+  // cada minuto por si llega la hora.
   const [dueNow, setDueNow] = useState(() => isActiveJob(order));
   useEffect(() => {
     setDueNow(isActiveJob(order));
@@ -430,18 +453,24 @@ export default function TrabajoActivo() {
 
   // Destino de la fase actual, para que el seguimiento avise al cliente cuando
   // el conductor esté llegando (a la recogida primero, a la entrega después).
+  // El destino es UNO para todo el móvil: solo lo fija un servicio activo
+  // (isActiveJob: en marcha, o aceptado sin hora o a menos de 60 min), sin
+  // pisar el de otro servicio en marcha; y abrir un servicio terminado o
+  // programado para más tarde solo borra el destino si era el SUYO.
   useEffect(() => {
     if (!order) return;
-    const active = ["accepted", "in_transit", "picked_up"].includes(order.status);
     const toPickup = ["accepted", "in_transit"].includes(order.status);
     const lat = toPickup ? order.origin_lat : order.destination_lat;
     const lng = toPickup ? order.origin_lng : order.destination_lng;
-    if (!active || !lat || !lng) {
-      setArrivalTarget(null);
+    // isActiveJob decide (dueNow solo hace que el efecto se repita al llegar
+    // la hora); con !dueNow aquí, el primer render tras cargar borraba el
+    // destino justo antes de volver a fijarlo.
+    if (!isActiveJob(order) || !lat || !lng) {
+      clearArrivalTarget(order.id);
       return;
     }
     setArrivalTarget(order.id, { lat, lng }, toPickup ? "pickup" : "dropoff");
-  }, [order?.id, order?.status, order?.origin_lat, order?.destination_lat]);
+  }, [order?.id, order?.status, order?.origin_lat, order?.destination_lat, dueNow]);
 
   if (loading) return <Loading label="Cargando el servicio…" />;
   if (!order) {
@@ -585,9 +614,7 @@ export default function TrabajoActivo() {
       // segundo toque pida otra fase y salga «Espera N segundos».
       await withTimeoutSafe(refreshWait(), 5000);
 
-      supabase.functions
-        .invoke("send-push", { body: { mode: "status_changed", order_id: id } })
-        .catch(() => {});
+      sendPhasePush(id, step.phase);
     } catch (err) {
       // ¿Se guardó igualmente? (respuesta perdida por la red, o un segundo
       // toque cuando el primero ya había avanzado). Entonces no es un error.
@@ -602,6 +629,10 @@ export default function TrabajoActivo() {
           patchOrder(fresh);
         } catch {}
         refreshWait().catch(() => {});
+        // Mismo aviso al cliente que en la vía normal: si la respuesta se
+        // perdió, nadie lo había mandado. Si es un segundo toque y el primero
+        // ya lo mandó desde este móvil, no se repite.
+        sendPhasePush(id, step.phase, { onlyIfNotSent: true });
         return;
       }
       const message = err.message || "error de conexión";
@@ -1017,7 +1048,9 @@ export default function TrabajoActivo() {
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.paymentTitle}>
                   {bizumPlatform
-                    ? "Pagado por Bizum a ClicyVoy: no cobres en mano"
+                    ? paid
+                      ? "Bizum recibido por ClicyVoy"
+                      : "El cliente paga por Bizum a ClicyVoy: no cobres en mano"
                     : paid
                     ? inHand
                       ? "Cobro ya confirmado"

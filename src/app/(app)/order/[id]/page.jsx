@@ -28,7 +28,7 @@ import IncidentList from "@/components/common/IncidentList";
 import { vehicleData } from "@/components/common/VehicleCard";
 import { packageWeightLabel } from "@/lib/tariffs";
 import ServiceExtras from "@/components/common/ServiceExtras";
-import { ArrowLeft, Send, MessageCircle, Loader2, CreditCard, Banknote } from "lucide-react";
+import { ArrowLeft, Send, MessageCircle, Loader2, CreditCard, Banknote, MapPin } from "lucide-react";
 import { format, addMinutes } from "date-fns";
 import { es } from "date-fns/locale";
 import { useState, useEffect, useRef } from "react";
@@ -40,6 +40,7 @@ import OrderExtras, { InvoiceNote } from "@/components/order/OrderExtras";
 import { fetchRouteEta, geocodeAlbacete, distanceKm } from "@/lib/eta";
 import { serviceOf } from "@/lib/services";
 import { bizumInfo, useBizum } from "@/lib/bizum";
+import { isActiveJob, isUpcomingJob } from "@/lib/activeJobs";
 
 // Una posición se considera "en vivo" si se escribió hace menos de un minuto.
 // El conductor la publica cada 15 s desde la web (y cada ~10 s desde la app),
@@ -189,11 +190,28 @@ export default function OrderDetail() {
     return () => { unsubOrder(); unsubChat(); };
   }, [id]);
 
+  // Privacidad con programados: la posición del conductor solo se pide y se
+  // enseña si el servicio está ACTIVO (lib/activeJobs.js: en marcha, o
+  // aceptado sin hora o a menos de 60 min). En uno programado para más tarde
+  // el conductor puede estar con otro cliente: no se le sigue. Se mira cada
+  // minuto si ya toca.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  // Con el MISMO reloj que liveTracking: si no, un pedido aceptado con la
+  // pantalla ya abierta podía quedarse sin mapa.
+  const upcoming = isUpcomingJob(order, nowTick);
+  useEffect(() => {
+    if (!upcoming) return;
+    const t = setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, [upcoming]);
+  const liveTracking = isActiveJob(order, nowTick);
+  // Lo que se pinta: nunca una posición guardada de antes si ya no toca.
+  const shownLocation = liveTracking ? driverLocation : null;
+
   // Poll driver location every 10s when job is active
   useEffect(() => {
     if (!order?.driver_id) return;
-    const statuses = ["accepted", "in_transit", "picked_up"];
-    if (!statuses.includes(order?.status)) return;
+    if (!liveTracking) return;
 
     const poll = async () => {
       const profiles = await base44.entities.DriverProfile.filter({ created_by_id: order.driver_id }, "created_date", 1);
@@ -209,7 +227,7 @@ export default function OrderDetail() {
     poll();
     const interval = setInterval(poll, 10000);
     return () => clearInterval(interval);
-  }, [order?.driver_id, order?.status]);
+  }, [order?.driver_id, order?.status, liveTracking]);
 
   // Destino del ETA: hasta recoger la carga, la dirección de recogida;
   // después, la de entrega. Si el pedido no tiene coordenadas, se geocodifica
@@ -238,7 +256,7 @@ export default function OrderDetail() {
   // ETA en tiempo real: se recalcula con cada actualización de posición (máx. cada 15 s).
   const lastEtaCalc = useRef(0);
   useEffect(() => {
-    if (!driverLocation || !targetCoords) return;
+    if (!shownLocation || !targetCoords) return;
     if (!["accepted", "in_transit", "picked_up"].includes(order?.status)) {
       // El pedido dejó de estar activo: retirar el ETA mostrado es el propósito del efecto.
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -249,11 +267,11 @@ export default function OrderDetail() {
     if (now - lastEtaCalc.current < 15000) return;
     lastEtaCalc.current = now;
     let active = true;
-    fetchRouteEta(driverLocation, targetCoords).then(result => {
+    fetchRouteEta(shownLocation, targetCoords).then(result => {
       if (active && result) setEta({ ...result, label: targetCoords.label });
     });
     return () => { active = false; };
-  }, [driverLocation, targetCoords, order?.status]);
+  }, [shownLocation, targetCoords, order?.status]);
 
   const sendMutation = useMutation({
     mutationFn: (msg) => base44.entities.ChatMessage.create({
@@ -494,14 +512,14 @@ export default function OrderDetail() {
       )}
 
       {/* ETA en tiempo real / llegada inminente */}
-      {["accepted", "in_transit", "picked_up"].includes(order.status) && (() => {
-        const freshness = driverLocation ? locationFreshness(driverLocation.updatedAt) : null;
+      {liveTracking && (() => {
+        const freshness = shownLocation ? locationFreshness(shownLocation.updatedAt) : null;
         // "Está llegando" solo si la posición es reciente: con una congelada a
         // 80 m el cliente saldría a la calle a esperar a un conductor que ya no
         // está ahí.
         const arriving =
-          driverLocation && targetCoords && freshness?.fresh &&
-          distanceKm(driverLocation, targetCoords) < 0.12;
+          shownLocation && targetCoords && freshness?.fresh &&
+          distanceKm(shownLocation, targetCoords) < 0.12;
         if (arriving) {
           return (
             <div className="bg-emerald-50 rounded-2xl border-2 border-emerald-300 p-4 flex items-center gap-3">
@@ -537,19 +555,29 @@ export default function OrderDetail() {
         return null;
       })()}
 
+      {/* Programado para más tarde: sin mapa del conductor hasta que se acerque la hora. */}
+      {order.status === "accepted" && !liveTracking && (
+        <div className="bg-card rounded-2xl border border-border p-4 flex items-center gap-3">
+          <MapPin className="w-5 h-5 text-primary flex-shrink-0" />
+          <p className="text-sm text-muted-foreground">
+            Verás a tu conductor en el mapa cuando se acerque la hora
+          </p>
+        </div>
+      )}
+
       {/* Map con la ruta del conductor */}
-      {order.status !== "cancelled" && (
+      {order.status !== "cancelled" && !(order.status === "accepted" && !liveTracking) && (
         <div className="space-y-2">
           <DriverTrackingMap
-            driverLocation={driverLocation}
+            driverLocation={shownLocation}
             originLat={order.origin_lat ?? targetCoords?.lat}
             originLng={order.origin_lng ?? targetCoords?.lng}
             destLat={order.destination_lat}
             destLng={order.destination_lng}
-            route={eta?.coords}
+            route={liveTracking ? eta?.coords : undefined}
           />
-          {driverLocation && (() => {
-            const freshness = locationFreshness(driverLocation.updatedAt);
+          {shownLocation && (() => {
+            const freshness = locationFreshness(shownLocation.updatedAt);
             return (
               <p className="text-xs flex items-center gap-1.5 px-1">
                 <span
