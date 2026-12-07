@@ -86,20 +86,36 @@ Deno.serve(async (req: Request) => {
     "metadata[order_id]": order.id,
     "metadata[client_name]": order.client_name || "",
     description: `ClicyVoy pedido ${String(order.id).slice(0, 8)}`,
+    // Stripe Connect (cargos y transferencias separados): agrupa este cobro con
+    // la transferencia al conductor que hará pay-driver al entregar.
+    transfer_group: `order_${order.id}`,
   });
-  const res = await fetch("https://api.stripe.com/v1/payment_intents", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${stripeKey}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-      // Idempotencia por pedido E importe: reintentos no duplican cargos, y si
-      // el importe cambió (negociación posterior a un intento previo) Stripe
-      // no rechaza la clave por parámetros distintos.
-      "Idempotency-Key": `order_${order.id}_${amount}`,
-    },
-    body: params,
-  });
-  const intent = await res.json();
+  // Idempotencia por pedido E importe: reintentos no duplican cargos, y si
+  // el importe cambió (negociación posterior a un intento previo) Stripe
+  // no rechaza la clave por parámetros distintos.
+  const idempotencyKey = `order_${order.id}_${amount}`;
+  const createIntent = (key: string) =>
+    fetch("https://api.stripe.com/v1/payment_intents", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${stripeKey}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Idempotency-Key": key,
+      },
+      body: params,
+    });
+  let res = await createIntent(idempotencyKey);
+  let intent = await res.json();
+  // Transición a Stripe Connect: un intento creado en las 24 h ANTERIORES al
+  // despliegue (misma clave, sin transfer_group) hace que Stripe rechace la
+  // clave con un 400 por parámetros distintos. Solo en ese caso se reintenta
+  // UNA vez con una clave hermana (el intento viejo nunca se confirmó: no hay
+  // doble cargo). Un 409 (la misma clave en curso, doble pulsación) NO se
+  // reintenta: ahí sí podría haber dos cargos.
+  if (res.status === 400 && intent?.error?.type === "idempotency_error") {
+    res = await createIntent(`${idempotencyKey}_tg`);
+    intent = await res.json();
+  }
   if (!res.ok) {
     console.error("stripe error:", intent?.error?.message);
     return json({ error: intent?.error?.message || "Error de Stripe" }, 502);
