@@ -198,6 +198,12 @@ export function usePushNotifications({ userId, role }) {
         router.push("/(conductor)/profile");
         return;
       }
+      // «¿Sigues disponible?» / «Te hemos puesto como no disponible» (0035):
+      // a Ofertas, donde está el interruptor de disponibilidad.
+      if ((mode === "driver_idle_check" || mode === "driver_idle_off") && role === "driver") {
+        router.push("/(conductor)/ofertas");
+        return;
+      }
       if (mode === "new_request" && role === "driver") {
         router.push("/(conductor)/ofertas");
         return;

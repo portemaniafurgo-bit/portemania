@@ -14,9 +14,12 @@ import { STATUS_LABELS, useOrder } from "../../../lib/orders";
 import { serviceOf } from "../../../lib/services";
 import { euro } from "../../../lib/money";
 import { DEFAULT_TARIFFS, fetchTariffs } from "../../../lib/tariffs";
-import { commissionOf, driverNetOf } from "../../../lib/commission";
+import { bizumToPlatform, commissionOf, driverNetOf, isCashLike } from "../../../lib/commission";
+import { useBizum } from "../../../lib/bizum";
 import { geocodeAlbacete } from "../../../lib/eta";
-import { setArrivalTarget, startTracking, stopTracking } from "../../../lib/tracking";
+import { setArrivalTarget, startTracking, stopTrackingIfIdle } from "../../../lib/tracking";
+import { isActiveJob } from "../../../lib/activeJobs";
+import { phaseDone } from "../../../lib/phases";
 import { requestForegroundLocation, showIosTrackingDisclosure } from "../../../lib/locationDisclosure";
 import TrackingMap from "../../../components/TrackingMap";
 import { isStillRepeat, pickFix } from "../../../lib/geo";
@@ -127,12 +130,22 @@ function Detail({ label, value }) {
   );
 }
 
+/** Espera `promise` como mucho `ms` milisegundos. Nunca lanza. */
+function withTimeoutSafe(promise, ms) {
+  return Promise.race([
+    Promise.resolve(promise).catch(() => {}),
+    new Promise(resolve => setTimeout(resolve, ms)),
+  ]);
+}
+
 export default function TrabajoActivo() {
   // Aire al final para que ningun boton quede bajo la barra del sistema.
   const bottomPad = useBottomPadding();
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const dialog = useDialog();
+  // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
+  const bizum = useBizum();
   const { user } = useAuth();
   const { order, loading, patchOrder } = useOrder(id);
   // Comisión vigente, solo por si el pedido aún no tiene la suya sellada.
@@ -215,11 +228,13 @@ export default function TrabajoActivo() {
           }
         }).catch(() => {});
         // Misma calidad que lo que ve el cliente (lib/tracking.js): GPS de
-        // alta precisión, cada ~3 s, y el mismo filtro de fixes malos, para
+        // alta precisión, cada ~5 s, y el mismo filtro de fixes malos, para
         // que las dos pantallas pinten la furgoneta en la misma calle. Parado,
         // el ruido del GPS no la mueve (isStillRepeat) y cada 20 s se refresca.
         subscription = await Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.High, timeInterval: 3000, distanceInterval: 0 },
+          // 5 s (antes 3): mismo GPS que lo que ve el cliente, que va cada 6 s
+          // desde diciembre (batería). Solo corre con esta pantalla abierta.
+          { accuracy: Location.Accuracy.High, timeInterval: 5000, distanceInterval: 0 },
           pos => {
             if (!active) return;
             const fix = pickFix([pos], lastFixRef.current, Date.now());
@@ -354,7 +369,7 @@ export default function TrabajoActivo() {
   // NO se para: el conductor va a estar en Google Maps, que es justo cuando más
   // falta hace. Se para al terminar, al cancelar o desde el toggle de
   // disponibilidad.
-  const beginTracking = useCallback(async () => {
+  const beginTracking = useCallback(async ({ fromButton = false } = {}) => {
     if (!profile?.id || trackingStarted.current) return;
     trackingStarted.current = true;
     setTrackingFailed(false);
@@ -363,6 +378,21 @@ export default function TrabajoActivo() {
       const result = await startTracking(profile.id);
       if (!result.ok) {
         setError(result.reason);
+        // Permiso denegado para siempre: el sistema ya no pregunta, así que el
+        // botón «Activar seguimiento» no hacía nada. Se ofrece abrir Ajustes.
+        if (fromButton && result.needsSettings) {
+          dialog.show({
+            title: "Permiso de ubicación desactivado",
+            message:
+              Platform.OS === "ios"
+                ? "Tienes la ubicación de ClicyVoy desactivada. Actívala en Ajustes › ClicyVoy › Ubicación para que el cliente pueda seguirte."
+                : "Tienes la ubicación de ClicyVoy desactivada. Actívala en Ajustes › Permisos › Ubicación («Permitir todo el tiempo») para que el cliente pueda seguirte.",
+            actions: [
+              { text: "Abrir Ajustes", onPress: () => Linking.openSettings().catch(() => {}) },
+              { text: "Ahora no", style: "cancel" },
+            ],
+          });
+        }
         // Sin esto, un «Ahora no» dejaba el seguimiento apagado para todo el
         // servicio: no se volvía a preguntar ni había forma de reintentarlo.
         trackingStarted.current = false;
@@ -381,11 +411,22 @@ export default function TrabajoActivo() {
 
   // Una vez por fase: el efecto solo vuelve a correr si cambia el estado del
   // pedido o el perfil, así que un rechazo no provoca un bucle de avisos.
+  // Un servicio aceptado para más adelante (programado a más de 60 min) aún no
+  // comparte posición: ni gasta batería ni enseña al cliente dónde está el
+  // conductor horas antes. Se revisa cada minuto por si llega la hora.
+  const [dueNow, setDueNow] = useState(() => isActiveJob(order));
   useEffect(() => {
-    const active = order && ["accepted", "in_transit", "picked_up"].includes(order.status);
+    setDueNow(isActiveJob(order));
+    if (!order || order.status !== "accepted" || isActiveJob(order)) return;
+    const timer = setInterval(() => setDueNow(isActiveJob(order)), 60_000);
+    return () => clearInterval(timer);
+  }, [order?.status, order?.scheduled_at, order?.agreed_start_at, order?.agreed_start_status]);
+
+  useEffect(() => {
+    const active = order && ["accepted", "in_transit", "picked_up"].includes(order.status) && dueNow;
     if (!active || !profile?.id || trackingStarted.current) return;
     beginTracking();
-  }, [order?.status, profile?.id]);
+  }, [order?.status, profile?.id, dueNow]);
 
   // Destino de la fase actual, para que el seguimiento avise al cliente cuando
   // el conductor esté llegando (a la recogida primero, a la entrega después).
@@ -534,14 +575,35 @@ export default function TrabajoActivo() {
         p_phase: step.phase,
       });
       if (err) throw err;
-      patchOrder(data); // sin esperar a Realtime: la pantalla avanza YA
-      // La espera de la siguiente fase la vuelve a decir el servidor.
-      refreshWait();
+      // Desde aquí la fase YA está guardada: nada de lo que sigue (pintar,
+      // cronómetro, aviso al cliente) puede salir como error de la acción.
+      try {
+        patchOrder(data); // sin esperar a Realtime: la pantalla avanza YA
+      } catch {}
+      // La espera de la siguiente fase la vuelve a decir el servidor. Se
+      // espera ANTES de soltar el botón: así no queda un instante en el que un
+      // segundo toque pida otra fase y salga «Espera N segundos».
+      await withTimeoutSafe(refreshWait(), 5000);
 
       supabase.functions
         .invoke("send-push", { body: { mode: "status_changed", order_id: id } })
         .catch(() => {});
     } catch (err) {
+      // ¿Se guardó igualmente? (respuesta perdida por la red, o un segundo
+      // toque cuando el primero ya había avanzado). Entonces no es un error.
+      const { data: fresh } = await supabase
+        .from("transport_requests")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle()
+        .then(r => r, () => ({ data: null }));
+      if (fresh && phaseDone(fresh, step.phase)) {
+        try {
+          patchOrder(fresh);
+        } catch {}
+        refreshWait().catch(() => {});
+        return;
+      }
       const message = err.message || "error de conexión";
       // El servidor no deja salir antes de la hora acordada/programada sin el
       // OK del cliente: se le ofrece proponer la nueva hora ahí mismo.
@@ -592,7 +654,9 @@ export default function TrabajoActivo() {
       if (err) throw err;
       patchOrder(data); // el viaje queda TERMINADO en pantalla al instante
 
-      await stopTracking();
+      // Solo si no queda otro servicio mío en marcha o a punto (programados).
+      // Con tope: sin red no se bloquea la pantalla (la parada sigue sola después).
+      await withTimeoutSafe(stopTrackingIfIdle(user?.id), 8000);
       setShowProof(false);
       supabase.functions
         .invoke("send-push", { body: { mode: "status_changed", order_id: id } })
@@ -601,7 +665,7 @@ export default function TrabajoActivo() {
       // Cobro en mano: ya no se marca pagado solo (decisión de Renato, 31/08).
       // El conductor confirma que TIENE el dinero; si aún no, la pantalla de
       // terminado deja el aviso y el botón para confirmarlo después.
-      if (["cash", "bizum"].includes(data.payment_method) && data.payment_status !== "paid") {
+      if (isCashLike(data, bizum) && data.payment_status !== "paid") {
         const amount = euro(data.final_price ?? data.estimated_price ?? 0, 2);
         const via = data.payment_method === "bizum" ? "por Bizum" : "en efectivo";
         dialog.show({
@@ -648,7 +712,9 @@ export default function TrabajoActivo() {
                 driver_cancel_at: new Date().toISOString(),
               })
               .eq("id", id);
-            await stopTracking();
+            // Solo si no queda otro servicio mío en marcha o a punto (programados).
+            // Con tope: sin red no se bloquea la pantalla (la parada sigue sola después).
+            await withTimeoutSafe(stopTrackingIfIdle(user?.id), 8000);
             supabase.functions
               .invoke("send-push", { body: { mode: "driver_cancelled", order_id: id } })
               .catch(() => {});
@@ -922,7 +988,9 @@ export default function TrabajoActivo() {
         {!finished && pactado != null && (() => {
           // Efectivo y Bizum se cobran EN MANO y los confirma el conductor;
           // la tarjeta la confirma Stripe.
-          const inHand = ["cash", "bizum"].includes(order.payment_method);
+          // Bizum a ClicyVoy (0036): no se cobra en mano; ClicyVoy paga su parte.
+          const inHand = isCashLike(order, bizum);
+          const bizumPlatform = bizumToPlatform(order, bizum);
           const paid = order.payment_status === "paid";
           return (
             <View
@@ -948,7 +1016,9 @@ export default function TrabajoActivo() {
               />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.paymentTitle}>
-                  {paid
+                  {bizumPlatform
+                    ? "Pagado por Bizum a ClicyVoy: no cobres en mano"
+                    : paid
                     ? inHand
                       ? "Cobro ya confirmado"
                       : "Ya pagado con tarjeta"
@@ -959,7 +1029,11 @@ export default function TrabajoActivo() {
                         : "Pago con tarjeta pendiente"}
                 </Text>
                 <Caption>
-                  {paid
+                  {bizumPlatform
+                    ? paid
+                      ? "ClicyVoy ya ha recibido el Bizum. Te paga tu parte como con tarjeta."
+                      : "El cliente paga el Bizum al número de ClicyVoy. Te pagamos tu parte como con tarjeta."
+                    : paid
                     ? "No le cobres nada más al cliente."
                     : order.payment_method === "cash"
                       ? "En mano. Al terminar te pediremos confirmar que lo tienes."
@@ -1094,13 +1168,17 @@ export default function TrabajoActivo() {
         </Card>
 
         {!finished ? (
-          <Caption>Tu posición se sigue enviando aunque salgas de la app o bloquees el móvil.</Caption>
+          <Caption>
+            {dueNow
+              ? "Tu posición se sigue enviando aunque salgas de la app o bloquees el móvil."
+              : "Servicio programado: tu posición empezará a compartirse 1 hora antes de la hora."}
+          </Caption>
         ) : null}
 
         <ErrorText>{error}</ErrorText>
 
         {trackingFailed && !finished ? (
-          <Button title="Activar seguimiento" icon="navigate-outline" variant="plain" onPress={beginTracking} />
+          <Button title="Activar seguimiento" icon="navigate-outline" variant="plain" onPress={() => beginTracking({ fromButton: true })} />
         ) : null}
 
         {profileError && !profile && !finished ? (
@@ -1198,7 +1276,7 @@ export default function TrabajoActivo() {
         {/* Cobro en mano AÚN sin confirmar tras terminar: el aviso no se va
             hasta que el conductor diga que tiene el dinero. */}
         {order.status === "delivered" &&
-          ["cash", "bizum"].includes(order.payment_method) &&
+          isCashLike(order, bizum) &&
           order.payment_status !== "paid" && (
             <Card style={{ backgroundColor: colors.warningBg, borderColor: colors.warning }}>
               <Title>Cobro pendiente de confirmar</Title>

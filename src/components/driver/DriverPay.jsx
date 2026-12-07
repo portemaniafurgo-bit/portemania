@@ -1,4 +1,7 @@
+"use client";
+
 import { commissionPctOf, grossOf, isCashLike, netFromGross } from "@/lib/commission";
+import { useBizum } from "@/lib/bizum";
 
 const fmt = (n) => `${Number(n || 0).toFixed(2).replace(".", ",")} €`;
 
@@ -19,7 +22,9 @@ export default function DriverPay({ order, tariffs, gross, cashNote = false, siz
   const net = netFromGross(g, pct);
   const fee = Math.round((g - net) * 100) / 100;
   const big = size === "lg" ? "text-2xl" : size === "sm" ? "text-sm" : "text-lg";
-  const showCash = cashNote && isCashLike(order) && order?.payment_status !== "paid";
+  // Un Bizum pagado a ClicyVoy (0036) no se cobra en mano: no hay línea.
+  const bizum = useBizum();
+  const showCash = cashNote && isCashLike(order, bizum) && order?.payment_status !== "paid";
 
   return (
     <div className={align === "right" ? "text-right" : "text-left"}>

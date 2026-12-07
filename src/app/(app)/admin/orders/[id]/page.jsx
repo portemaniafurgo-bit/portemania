@@ -21,6 +21,8 @@ import { useAdminGuard } from "@/lib/useAdminGuard";
 import { supabase } from "@/lib/entities";
 import { toast } from "@/components/ui/use-toast";
 import { serviceOf } from "@/lib/services";
+import { bizumToPlatform } from "@/lib/commission";
+import { useBizum } from "@/lib/bizum";
 
 function TimelineStep({ label, time, done }) {
   return (
@@ -65,6 +67,8 @@ export default function AdminOrderDetail() {
     enabled: showReassign,
   });
 
+  // Bizum a ClicyVoy (0036): el admin confirma «Bizum recibido» (payment_status = paid).
+  const bizum = useBizum();
   const updateMutation = useMutation({
     mutationFn: (data) => base44.entities.TransportRequest.update(id, data),
     onSuccess: () => {
@@ -304,7 +308,13 @@ export default function AdminOrderDetail() {
           <p className="text-2xl font-display font-bold text-foreground">{price?.toFixed(2)}€</p>
           <p className={`text-sm flex items-center gap-1.5 ${order.payment_status === "paid" ? "text-emerald-600" : "text-amber-600"}`}>
             {order.payment_method === "card" ? <CreditCard className="w-3.5 h-3.5" /> : <Banknote className="w-3.5 h-3.5" />}
-            {order.payment_status === "paid" ? "Pagado" : "Pendiente"} · {order.payment_method === "card" ? "tarjeta" : "efectivo"}
+            {bizumToPlatform(order, bizum)
+              ? order.payment_status === "paid"
+                ? "Bizum recibido por ClicyVoy"
+                : "Bizum pendiente de confirmar"
+              : `${order.payment_status === "paid" ? "Pagado" : "Pendiente"} · ${
+                  order.payment_method === "card" ? "tarjeta" : order.payment_method === "bizum" ? "Bizum al conductor" : "efectivo"
+                }`}
           </p>
         </div>
         {order.payment_status !== "paid" && (
@@ -314,7 +324,7 @@ export default function AdminOrderDetail() {
             onClick={() => updateMutation.mutate({ payment_status: "paid" })}
             disabled={updateMutation.isPending}
           >
-            Marcar pagado
+            {bizumToPlatform(order, bizum) ? "Bizum recibido" : "Marcar pagado"}
           </Button>
         )}
       </div>

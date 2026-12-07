@@ -22,8 +22,9 @@ import { serviceOf } from "../../lib/services";
 import { distanceKm } from "../../lib/eta";
 import { euro } from "../../lib/money";
 import { DEFAULT_TARIFFS, fetchTariffs } from "../../lib/tariffs";
-import { commissionPctOf, grossFromNet, netFromGross } from "../../lib/commission";
+import { commissionPctOf, counterGrossOf, netFromGross, stepNet } from "../../lib/commission";
 import { stopTracking } from "../../lib/tracking";
+import { ACTIVE_STATUSES, isActiveJob, isUpcomingJob, overlappingJobs, plannedStartOf } from "../../lib/activeJobs";
 import { alertNewOffer } from "../../lib/sound";
 import EmptyState from "../../components/EmptyState";
 import { useDialog } from "../../components/Dialog";
@@ -88,7 +89,8 @@ export default function Ofertas() {
   // que no tener perfil: se conserva el último bueno y se ofrece reintentar.
   const [profileError, setProfileError] = useState(false);
   const [orders, setOrders] = useState(null);
-  const [activeJob, setActiveJob] = useState(null);
+  // Mis servicios vivos (aceptados o en marcha), incluidos los programados.
+  const [myJobs, setMyJobs] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [accepting, setAccepting] = useState(null);
@@ -105,6 +107,9 @@ export default function Ofertas() {
   // Lo que el conductor quiere cobrar ÉL (neto), como lo teclea. Lo que se
   // envía al servidor es el bruto equivalente (lo que pagaría el cliente).
   const [counterText, setCounterText] = useState("");
+  // Bruto de partida al pulsar «Cambiar» ({ net, gross }): si el neto no se
+  // toca, se reenvía este bruto y no sube un céntimo en cada pasada.
+  const [counterAnchor, setCounterAnchor] = useState(null);
   // Tarifas vivas: de aquí sale la comisión vigente para enseñar el neto.
   const [tariffs, setTariffs] = useState(DEFAULT_TARIFFS);
   const [counterMessage, setCounterMessage] = useState("");
@@ -201,7 +206,37 @@ export default function Ofertas() {
    * la fecha es la del cliente, y el servidor no deja salir antes sin su
    * autorización. Se avisa antes de aceptar, no después.
    */
-  const withScheduleWarning = (order, accept) => {
+  const withScheduleWarning = (order, accept) => withOverlapWarning(order, () => scheduleWarning(order, accept));
+
+  /**
+   * Varios servicios programados están permitidos; si el nuevo cae a menos de
+   * 2 h de otro mío, se avisa (sin impedirlo) antes de aceptar.
+   */
+  const withOverlapWarning = (order, next) => {
+    const clashes = overlappingJobs(order, myJobs);
+    if (!clashes.length) {
+      next();
+      return;
+    }
+    const fmt = d => d.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+    const lines = clashes
+      .slice(0, 3)
+      .map(job => {
+        const at = plannedStartOf(job);
+        return `· ${at && job.status === "accepted" ? fmt(at) : "en curso ahora"}: ${job.origin_address || "recogida"} → ${job.destination_address || "entrega"}`;
+      })
+      .join("\n");
+    dialog.show({
+      title: "Se solapa con otro servicio tuyo",
+      message: `Este pedido queda a menos de 2 horas de:\n${lines}\n\nPuedes aceptarlo igualmente si te da tiempo a hacer los dos.`,
+      actions: [
+        { text: "Aceptar igualmente", onPress: next },
+        { text: "Volver", style: "cancel" },
+      ],
+    });
+  };
+
+  const scheduleWarning = (order, accept) => {
     const when = order.scheduled_at ? new Date(order.scheduled_at) : null;
     if (!when || when.getTime() < Date.now() + 30 * 60 * 1000) {
       accept();
@@ -249,21 +284,23 @@ export default function Ofertas() {
 
     if (!prof || prof.status !== "verified") {
       setOrders([]);
-      setActiveJob(null);
+      setMyJobs([]);
       return;
     }
 
     // Un trabajo en curso manda sobre todo lo demás: es lo primero que el
     // conductor necesita ver al abrir la app.
+    // Todos mis servicios vivos (no solo el último): los programados para más
+    // adelante NO bloquean (lib/activeJobs.js) y sirven para avisar de solapes.
     const { data: mine, error: mineError } = await supabase
       .from("transport_requests")
-      .select("id, status, service_type, origin_address, destination_address, estimated_price, final_price")
+      .select("id, status, service_type, origin_address, destination_address, estimated_price, final_price, scheduled_at, agreed_start_at, agreed_start_status, created_date")
       .eq("driver_id", user.id)
-      .in("status", ["accepted", "in_transit", "picked_up"])
+      .in("status", ACTIVE_STATUSES)
       .order("created_date", { ascending: false })
-      .limit(1);
-    // Si la consulta falla se conserva el servicio en curso que ya se veía.
-    if (!mineError) setActiveJob(mine?.[0] || null);
+      .limit(20);
+    // Si la consulta falla se conservan los servicios que ya se veían.
+    if (!mineError) setMyJobs(mine || []);
 
     // Mis descartes van en la misma tanda: la RLS ya limita a los míos.
     const [{ data, error: ordersError }, { data: dis, error: disError }] = await Promise.all([
@@ -424,6 +461,12 @@ export default function Ofertas() {
   const offers = orders || [];
 
   const incomplete = profile && isDriverProfileIncomplete(profile);
+  // Solo bloquea un servicio EN MARCHA o a menos de 60 min de su hora; los
+  // programados para más tarde no impiden aceptar otros (lib/activeJobs.js).
+  const activeJob = myJobs.find(job => isActiveJob(job, now)) || null;
+  const upcomingJobs = myJobs
+    .filter(job => isUpcomingJob(job, now))
+    .sort((a, b) => plannedStartOf(a) - plannedStartOf(b));
   const blocked = !!activeJob || incomplete || profile?.docs_expired || !profile?.is_available;
   const counterOrder = offers.find(o => o.id === counterFor);
   const counterService = counterOrder ? serviceOf(counterOrder) : null;
@@ -431,7 +474,8 @@ export default function Ofertas() {
   // Comisión vigente: un pedido libre aún no tiene la suya (se sella al aceptar).
   const pct = commissionPctOf(null, tariffs);
   const counterNet = parseAmount(counterText);
-  const counterGross = Number.isFinite(counterNet) ? grossFromNet(counterNet, pct) : NaN;
+  // Si el neto no se ha tocado desde «Cambiar», se reenvía el bruto original.
+  const counterGross = Number.isFinite(counterNet) ? counterGrossOf(counterNet, pct, counterAnchor) : NaN;
   // Neto mínimo y máximo equivalentes a los límites del servidor (en céntimos
   // enteros: el mínimo se redondea hacia arriba y el máximo hacia abajo).
   const netMin = Math.ceil(OFFER_MIN_GROSS * (100 - pct)) / 100;
@@ -447,7 +491,8 @@ export default function Ofertas() {
         : "";
   const counterDelta = Number.isFinite(counterGross) ? Math.round((counterGross - counterBase) * 100) / 100 : 0;
   const setCounterNet = n => setCounterText(amountText(Math.max(0, n)));
-  const stepCounter = d => setCounterNet((Number.isFinite(counterNet) ? Math.round(counterNet) : 0) + d);
+  // +/− un euro conservando los céntimos (42,50 → 43,50 / 41,50).
+  const stepCounter = d => setCounterNet(stepNet(Number.isFinite(counterNet) ? counterNet : 0, d));
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["top", "left", "right"]}>
@@ -507,6 +552,30 @@ export default function Ofertas() {
               title="Continuar servicio"
               onPress={() => router.push(`/(conductor)/job/${activeJob.id}`)}
             />
+          </Card>
+        )}
+
+        {/* Programados para más tarde: no bloquean, pero tienen que estar a mano */}
+        {upcomingJobs.length > 0 && (
+          <Card>
+            <Title>{upcomingJobs.length === 1 ? "Tienes 1 servicio programado" : `Tienes ${upcomingJobs.length} servicios programados`}</Title>
+            <Caption>Puedes aceptar otros pedidos mientras tanto. Una hora antes, el programado pasa a ser tu servicio en curso.</Caption>
+            {upcomingJobs.map(job => (
+              <Pressable
+                key={job.id}
+                onPress={() => router.push(`/(conductor)/job/${job.id}`)}
+                style={styles.upcomingRow}
+                accessibilityRole="button"
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.upcomingWhen}>
+                    {plannedStartOf(job)?.toLocaleString("es-ES", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                  </Text>
+                  <Caption numberOfLines={1}>{job.origin_address} → {job.destination_address}</Caption>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
+              </Pressable>
+            ))}
           </Card>
         )}
 
@@ -630,6 +699,7 @@ export default function Ofertas() {
                   setCounterFor(order.id);
                   // Se abre en lo que cobraría con la tarifa calculada: es el
                   // precio que la empresa considera justo para ese servicio.
+                  setCounterAnchor(null);
                   setCounterNet(Math.round(netFromGross(order.estimated_price || order.proposed_price || 40, pct)));
                   setCounterMessage("");
                 }}
@@ -637,7 +707,9 @@ export default function Ofertas() {
                 onDismiss={() => dismiss(order)}
                 onChangeCounter={() => {
                   setCounterFor(order.id);
-                  setCounterNet(netFromGross(mine.amount, pct));
+                  const startNet = netFromGross(mine.amount, pct);
+                  setCounterAnchor({ net: startNet, gross: Number(mine.amount) });
+                  setCounterNet(startNet);
                   setCounterMessage("");
                 }}
               />
@@ -666,6 +738,7 @@ export default function Ofertas() {
             onCounter={() => {
               setDetailFor(null);
               setCounterFor(order.id);
+              setCounterAnchor(null);
               setCounterNet(Math.round(netFromGross(order.estimated_price || order.proposed_price || 40, pct)));
               setCounterMessage("");
             }}
@@ -823,6 +896,16 @@ export default function Ofertas() {
 }
 
 const styles = StyleSheet.create({
+  upcomingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+    marginTop: spacing.xs,
+  },
+  upcomingWhen: { fontSize: 14, fontFamily: "DMSans_700Bold", color: colors.foreground, textTransform: "capitalize" },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   // Cabecera blanca del canvas 1i
   headerBlock: {

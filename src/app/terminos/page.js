@@ -53,6 +53,7 @@ export default function TerminosPage() {
             <li>En los servicios que la piden (porte, mini mudanza y compra en tienda), subir al menos una fotografía de la mercancía antes de confirmar la solicitud. El envío de paquetes no la pide.</li>
             <li>Tener la mercancía lista y accesible a la hora acordada.</li>
             <li>No transportar artículos ilegales, peligrosos o prohibidos por la normativa vigente.</li>
+            <li>En los envíos de paquetes, declarar qué envía. Al publicar el pedido, el cliente declara que el contenido no es mercancía prohibida.</li>
             <li>Abonar el precio del servicio según el método de pago seleccionado.</li>
           </ul>
         </section>
@@ -80,6 +81,9 @@ export default function TerminosPage() {
 
         <section className="space-y-3">
           <h2 className="text-xl font-heading font-semibold text-foreground">9. Responsabilidad</h2>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            Solo se prestan los servicios contratados en el pedido: lo que no se haya contratado (por ejemplo, la ayuda del conductor para cargar, las plantas sin ascensor o las paradas adicionales) no se presta. Al aceptar un pedido, el conductor comprueba con la descripción y las fotos del cliente que la carga cabe en su vehículo.
+          </p>
           <p className="text-sm text-muted-foreground leading-relaxed">
             ClicyVoy no se responsabiliza de daños a la mercancía salvo que se haya contratado el seguro opcional. En caso de incidencia, el cliente debe reportarla a través de la plataforma en un plazo máximo de 24 horas tras la entrega. El seguro cubre hasta el valor declarado de los bienes transportados, sujeto a las condiciones del asegurador.
           </p>

@@ -19,6 +19,9 @@
 --     limpia; el siguiente que lo acepte sella el vigente entonces.
 --   · Al pasar a 'delivered' sin conductor (caso raro del panel), se sella el
 --     vigente si no lo tenía.
+--   · Un pedido que YA estaba 'delivered' con comisión no se vuelve a sellar
+--     aunque el admin cambie el conductor (reasignación de un entregado): se
+--     conserva la que tenía (solo el servidor puede fijar otra a mano).
 --   · Nadie desde la app ni la web (cliente, conductor, ni staff) puede
 --     escribir la columna: en cualquier otro cambio se conserva el valor que
 --     tenía. Solo el servidor (postgres / service_role) puede fijarlo a mano
@@ -132,6 +135,15 @@ begin
       end if;
     elsif not v_server or new.commission_pct is null then
       new.commission_pct := public.current_commission_pct();
+    end if;
+    return new;
+  end if;
+
+  -- Pedido YA entregado y sellado: el admin puede reasignarlo (corregir quién
+  -- lo hizo) pero la comisión con la que se trabajó no cambia ni se limpia.
+  if old.status = 'delivered' and old.commission_pct is not null then
+    if not v_server or new.commission_pct is null then
+      new.commission_pct := old.commission_pct;
     end if;
     return new;
   end if;

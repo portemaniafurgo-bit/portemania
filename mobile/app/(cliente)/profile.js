@@ -7,6 +7,7 @@ import { ONBOARDING_KEY } from "../onboarding";
 import { useAuth } from "../../lib/auth";
 import { supabase } from "../../lib/supabase";
 import { getDefaultPayment, PAYMENT_LABELS } from "../../lib/payment";
+import { bizumOption, useBizum } from "../../lib/bizum";
 import DeleteAccount from "../../components/DeleteAccount";
 import NotificationPrefs from "../../components/NotificationPrefs";
 import PartnerEntryRow from "../../components/partners/PartnerEntryRow";
@@ -23,6 +24,7 @@ export default function Perfil() {
   const { user, role, isDriver, signOut, setMode } = useAuth();
   const router = useRouter();
   const [payment, setPayment] = useState("cash");
+  const bizumOpt = bizumOption(useBizum());
   // Resumen de los datos fiscales, para que se vea de un vistazo si hay factura.
   const [billing, setBilling] = useState(null);
 
@@ -105,7 +107,7 @@ export default function Perfil() {
         <SettingsRow
           icon="card-outline"
           label="Métodos de pago"
-          value={PAYMENT_LABELS[payment]}
+          value={payment === "bizum" ? bizumOpt.label : PAYMENT_LABELS[payment]}
           onPress={() => router.push("/(cliente)/pagos")}
         />
         <SettingsRow

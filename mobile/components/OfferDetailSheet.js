@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { euro } from "../lib/money";
-import { isCashLike, netFromGross } from "../lib/commission";
+import { bizumToPlatform, isCashLike, netFromGross } from "../lib/commission";
+import { useBizum } from "../lib/bizum";
 import { useSheetBottomPadding } from "../lib/layout";
 import { Body, Button, Caption, Overline, Title } from "./ui";
 import { colors, radius, spacing } from "../theme";
@@ -16,6 +17,7 @@ import { colors, radius, spacing } from "../theme";
  */
 export default function OfferDetailSheet({ order, service, visible, onClose, onAccept, onCounter, busy, blocked, pct }) {
   const [zoom, setZoom] = useState(null);
+  const bizum = useBizum();
   // iPhone: que los botones no queden bajo la barra de inicio.
   const sheetPad = useSheetBottomPadding(spacing.xl);
   if (!order) return null;
@@ -50,7 +52,16 @@ export default function OfferDetailSheet({ order, service, visible, onClose, onA
 
         <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: spacing.lg, paddingBottom: spacing.lg }}>
           {/* En mano el conductor cobra el total y debe la comisión. */}
-          {isCashLike(order) ? (
+          {bizumToPlatform(order, bizum) ? (
+            <View style={styles.note}>
+              <Overline>PAGO POR BIZUM A CLICYVOY</Overline>
+              <Body>
+                Pagado por Bizum a ClicyVoy: no cobres en mano. Tu parte es {euro(net, 2)} y te la paga
+                ClicyVoy, como con tarjeta.
+              </Body>
+            </View>
+          ) : null}
+          {isCashLike(order, bizum) ? (
             <View style={styles.note}>
               <Overline>{order.payment_method === "bizum" ? "PAGO POR BIZUM" : "PAGO EN EFECTIVO"}</Overline>
               <Body>
@@ -124,7 +135,9 @@ export default function OfferDetailSheet({ order, service, visible, onClose, onA
                 order.payment_method === "cash"
                   ? "Cobro en efectivo"
                   : order.payment_method === "bizum"
-                    ? "Cobro por Bizum"
+                    ? bizumToPlatform(order, bizum)
+                      ? "Bizum a ClicyVoy"
+                      : "Cobro por Bizum"
                     : "Pago con tarjeta"
               }
             />

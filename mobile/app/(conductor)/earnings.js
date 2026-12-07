@@ -10,6 +10,7 @@ import { useAuth } from "../../lib/auth";
 import { DEFAULT_TARIFFS, fetchTariffs } from "../../lib/tariffs";
 import { serviceOf } from "../../lib/services";
 import { commissionPctOf, driverNetOf } from "../../lib/commission";
+import { bizumToPlatformNow, useBizum } from "../../lib/bizum";
 import { euro, rating1 } from "../../lib/money";
 import { Caption, Card, Loading, Title } from "../../components/ui";
 import { useBottomPadding } from "../../lib/layout";
@@ -37,6 +38,7 @@ export default function Ganancias() {
   const [jobs, setJobs] = useState(null);
   const [tariffs, setTariffs] = useState(DEFAULT_TARIFFS);
   const [refreshing, setRefreshing] = useState(false);
+  const bizumPlatform = bizumToPlatformNow(useBizum());
 
   const load = useCallback(async () => {
     const [{ data }, t] = await Promise.all([
@@ -171,9 +173,10 @@ export default function Ganancias() {
 
         <Caption style={{ textAlign: "center" }}>
           Hoy recibes el {100 - commissionPct} % de cada servicio nuevo. Cada servicio ya aceptado
-          conserva la comisión con la que lo aceptaste. Las propinas son íntegras para ti. Si cobras
-          en efectivo o Bizum, cobras el total en mano y ClicyVoy descuenta su comisión en la
-          liquidación.
+          conserva la comisión con la que lo aceptaste. Las propinas son íntegras para ti.
+          {bizumPlatform
+            ? " Si cobras en efectivo, cobras el total en mano y ClicyVoy descuenta su comisión en la liquidación. Los pagos por Bizum van a ClicyVoy y te pagamos tu parte como con tarjeta."
+            : " Si cobras en efectivo o Bizum, cobras el total en mano y ClicyVoy descuenta su comisión en la liquidación."}
         </Caption>
 
         {/* Últimos servicios */}

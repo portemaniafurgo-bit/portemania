@@ -26,7 +26,21 @@ const esc = s =>
 const eur = n =>
   `${Number(n || 0).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
-function documentHtml({ order, service, issuer, billing, vatRate, number }) {
+/**
+ * Línea con los datos del TITULAR de ClicyVoy (ajuste `issuer`, migración
+ * 0038): «Nombre · NIF X · Dirección». Vacío = no sale nada (como antes).
+ * Solo en el RECIBO: cuando el documento es la FACTURA del conductor (tiene su
+ * NIF) no se toca, la emite él.
+ */
+function platformLine(platform) {
+  const name = String(platform?.name || "").trim();
+  const nif = String(platform?.tax_id || "").trim();
+  const address = String(platform?.address || "").trim();
+  if (!name && !nif && !address) return "";
+  return [name, nif ? `NIF ${nif}` : "", address].filter(Boolean).join(" · ");
+}
+
+function documentHtml({ order, service, issuer, billing, vatRate, number, platform }) {
   const date = order.delivery_time || order.created_date;
   const paid = order.payment_status === "paid";
   const total = Number(order.final_price || order.estimated_price || 0);
@@ -126,6 +140,7 @@ function documentHtml({ order, service, issuer, billing, vatRate, number }) {
       ${isInvoice
         ? "Servicio prestado por el transportista autónomo indicado como emisor. ClicyVoy actúa como plataforma de intermediación y gestión del cobro."
         : "Documento informativo del servicio prestado a través de clicyvoy.es. Para recibir factura con todos los datos fiscales, pídesela al conductor o escríbenos."}
+      ${!isInvoice && platformLine(platform) ? `<br/>ClicyVoy es un servicio de ${esc(platformLine(platform))}.` : ""}
       <br/>Referencia del pedido: ${esc(String(order.id).slice(0, 8).toUpperCase())}
     </div>
   </body></html>`;
@@ -137,7 +152,7 @@ function documentHtml({ order, service, issuer, billing, vatRate, number }) {
  * queda guardado; volver a descargar la factura no la renumera).
  */
 async function gatherInvoiceData(order) {
-  const [{ data: issuer }, { data: billing }, tariffs] = await Promise.all([
+  const [{ data: issuer }, { data: billing }, tariffs, platform] = await Promise.all([
     order.driver_id
       ? supabase
           .from("driver_profiles")
@@ -153,6 +168,10 @@ async function gatherInvoiceData(order) {
       .eq("id", order.created_by_id)
       .maybeSingle(),
     fetchTariffs(),
+    // Datos del titular de ClicyVoy (0038). Sin la migración, o vacío: null.
+    supabase
+      .rpc("order_issuer", { p_request_id: order.id })
+      .then(({ data }) => data || null, () => null),
   ]);
 
   let number = order.invoice_number || null;
@@ -161,7 +180,7 @@ async function gatherInvoiceData(order) {
     number = data || null;
   }
 
-  return { issuer, billing, vatRate: Number(tariffs.vat_rate ?? 21), number };
+  return { issuer, billing, vatRate: Number(tariffs.vat_rate ?? 21), number, platform };
 }
 
 /** Genera el PDF en el móvil y devuelve su ruta y el título para el sistema. */

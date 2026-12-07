@@ -1,15 +1,35 @@
-import { CreditCard, Banknote, CheckCircle2 } from "lucide-react";
+"use client";
+
+import { CreditCard, Banknote, CheckCircle2, Smartphone } from "lucide-react";
+import { bizumToPlatform } from "@/lib/commission";
+import { useBizum } from "@/lib/bizum";
 
 // Resuelve, para el CONDUCTOR, qué tiene que hacer con el cobro de un pedido:
 //  - efectivo / Bizum    -> se cobra en mano y lo confirma el conductor
 //  - tarjeta + pagado    -> ya está pagado online, no cobra nada
 //  - tarjeta + pendiente -> lo paga online, no cobra en efectivo
-export function paymentInfo(order) {
+//  - Bizum a ClicyVoy (0036, `bizum` = ajuste) -> no cobra en mano; lo
+//    confirma la empresa y le paga su parte como con tarjeta
+export function paymentInfo(order, bizum) {
   const isCard = order?.payment_method === "card";
   const isBizum = order?.payment_method === "bizum";
   const isPaid = order?.payment_status === "paid";
   const amount = Number(order?.final_price ?? order?.estimated_price ?? 0);
 
+  if (isBizum && bizumToPlatform(order, bizum)) {
+    return {
+      collect: false,
+      icon: isPaid ? CheckCircle2 : Smartphone,
+      title: "Pagado por Bizum a ClicyVoy",
+      detail: isPaid
+        ? "ClicyVoy ya lo ha recibido: no cobres en mano"
+        : "No cobres en mano: el cliente paga a ClicyVoy (pendiente de confirmar)",
+      pillLabel: isPaid ? "Bizum a ClicyVoy · recibido" : "Bizum a ClicyVoy",
+      banner: isPaid ? "bg-emerald-50 border-emerald-300 text-emerald-900" : "bg-slate-50 border-slate-300 text-slate-700",
+      iconWrap: isPaid ? "bg-emerald-500 text-white" : "bg-slate-500 text-white",
+      pill: isPaid ? "bg-emerald-100 text-emerald-700 border-emerald-300" : "bg-slate-100 text-slate-700 border-slate-300",
+    };
+  }
   if (!isCard) {
     if (isPaid) {
       return {
@@ -62,7 +82,8 @@ export function paymentInfo(order) {
 
 // variant="banner" (detalle del trabajo, prominente) | "compact" (píldora para listas)
 export default function PaymentInfo({ order, variant = "banner" }) {
-  const info = paymentInfo(order);
+  const bizum = useBizum();
+  const info = paymentInfo(order, bizum);
   const Icon = info.icon;
 
   if (variant === "compact") {

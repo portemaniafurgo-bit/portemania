@@ -63,6 +63,30 @@ export function grossFromNet(net, pct) {
   return Math.ceil((netCents * 100) / (100 - safePct(pct)) - 1e-9) / 100;
 }
 
+/**
+ * Bruto a enviar en una contraoferta. Si el conductor deja el neto tal cual se
+ * le rellenó desde un bruto conocido (`anchor = { net, gross }`, p. ej. al
+ * pulsar «Cambiar» en su contraoferta), se reenvía ESE bruto: convertir
+ * bruto → neto → bruto redondea hacia arriba y subía un céntimo en cada pasada.
+ */
+export function counterGrossOf(net, pct, anchor) {
+  const n = toNumber(net);
+  if (n === null) return NaN;
+  const anchorNet = toNumber(anchor?.net);
+  const anchorGross = toNumber(anchor?.gross);
+  if (anchorNet !== null && anchorGross !== null && Math.round(n * 100) === Math.round(anchorNet * 100)) {
+    return anchorGross;
+  }
+  return grossFromNet(n, pct);
+}
+
+/** Neto ± `delta` euros conservando los céntimos (42,50 → 43,50 / 41,50). */
+export function stepNet(net, delta) {
+  const n = toNumber(net);
+  const cents = (n === null ? 0 : Math.round(n * 100)) + Math.round((toNumber(delta) || 0) * 100);
+  return Math.max(0, cents) / 100;
+}
+
 /** Parte del conductor de un pedido (sin propina). */
 export function driverNetOf(order, tariffs) {
   return netFromGross(grossOf(order), commissionPctOf(order, tariffs));
@@ -74,7 +98,29 @@ export function commissionOf(order, tariffs) {
   return Math.round((gross - driverNetOf(order, tariffs)) * 100) / 100;
 }
 
-/** ¿El conductor cobra en mano (efectivo o Bizum)? Entonces debe la comisión. */
-export function isCashLike(order) {
-  return order?.payment_method === "cash" || order?.payment_method === "bizum";
+/**
+ * ¿Este pedido paga el Bizum a ClicyVoy (y no al conductor)? Migración 0036:
+ * ajuste `app_settings.bizum.bizum_to_platform_since`; nulo = regla antigua.
+ * Solo cuenta para pedidos CREADOS desde esa fecha, para no cambiar
+ * liquidaciones pasadas. (Misma regla que bizum_to_platform() en la BD.)
+ */
+export function bizumToPlatform(order, bizum) {
+  if (order?.payment_method !== "bizum") return false;
+  const raw = bizum?.bizum_to_platform_since;
+  if (!raw) return false;
+  const since = new Date(raw).getTime();
+  const created = new Date(order?.created_date).getTime();
+  if (!Number.isFinite(since) || !Number.isFinite(created)) return false;
+  return created >= since;
+}
+
+/**
+ * ¿El conductor cobra en mano (efectivo o Bizum)? Entonces debe la comisión.
+ * Un Bizum pagado a ClicyVoy (`bizum` = ajuste de la 0036) cuenta como
+ * tarjeta: es ClicyVoy quien debe al conductor su neto. Sin el ajuste, la
+ * regla antigua.
+ */
+export function isCashLike(order, bizum) {
+  if (order?.payment_method === "cash") return true;
+  return order?.payment_method === "bizum" && !bizumToPlatform(order, bizum);
 }

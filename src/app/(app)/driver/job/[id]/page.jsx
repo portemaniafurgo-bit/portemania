@@ -10,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import StatusBadge from "@/components/common/StatusBadge";
 import { serviceSummary, useTariffs } from "@/lib/tariffs";
-import { commissionOf, driverNetOf } from "@/lib/commission";
+import { bizumToPlatform, commissionOf, driverNetOf, isCashLike } from "@/lib/commission";
+import { useBizum } from "@/lib/bizum";
+import { phaseDone } from "@/lib/phases";
 import DriverPay from "@/components/driver/DriverPay";
 import ServiceExtras from "@/components/common/ServiceExtras";
 import SignaturePad from "@/components/driver/SignaturePad";
@@ -53,6 +55,8 @@ export default function ActiveJob() {
   const { id } = useParams();
   const { user } = useAuth();
   const tariffs = useTariffs();
+  // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
+  const bizum = useBizum();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
@@ -180,11 +184,24 @@ export default function ActiveJob() {
         p_request_id: id,
         p_phase: phase,
       });
-      if (error) throw error;
+      if (error) {
+        // ¿Se guardó igualmente? (respuesta perdida, o doble clic cuando el
+        // primero ya había avanzado). Entonces no es un error de la acción.
+        const { data: fresh } = await supabase
+          .from("transport_requests")
+          .select("*")
+          .eq("id", id)
+          .maybeSingle()
+          .then((r) => r, () => ({ data: null }));
+        if (fresh && phaseDone(fresh, phase)) return;
+        throw error;
+      }
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["job", id] }),
-    onError: (err) =>
-      toast({ title: "Todavía no", description: err.message, variant: "destructive" }),
+    onError: (err) => {
+      queryClient.invalidateQueries({ queryKey: ["job", id] });
+      toast({ title: "Todavía no", description: err.message, variant: "destructive" });
+    },
   });
 
   // Entrega firmada: la firma se sube ANTES de dar el servicio por entregado,
@@ -406,7 +423,9 @@ export default function ActiveJob() {
       {!["delivered", "cancelled"].includes(job.status) && (() => {
         // Efectivo y Bizum se cobran EN MANO y los confirma el conductor;
         // la tarjeta la confirma Stripe.
-        const inHand = ["cash", "bizum"].includes(job.payment_method);
+        // Bizum a ClicyVoy (0036): no se cobra en mano; ClicyVoy paga su parte.
+        const inHand = isCashLike(job, bizum);
+        const bizumPlatform = bizumToPlatform(job, bizum);
         const paid = job.payment_status === "paid";
         const amount = Number(job.final_price || job.estimated_price || 0).toFixed(2);
         return (
@@ -421,7 +440,9 @@ export default function ActiveJob() {
           >
             <div className="flex-1">
               <p className="font-heading font-semibold text-foreground">
-                {paid
+                {bizumPlatform
+                  ? "Pagado por Bizum a ClicyVoy: no cobres en mano"
+                  : paid
                   ? inHand
                     ? "Cobro ya confirmado"
                     : "Ya pagado con tarjeta"
@@ -432,7 +453,11 @@ export default function ActiveJob() {
                       : "Pago con tarjeta pendiente"}
               </p>
               <p className="text-sm text-muted-foreground">
-                {paid
+                {bizumPlatform
+                  ? paid
+                    ? "ClicyVoy ya ha recibido el Bizum. Te paga tu parte como con tarjeta."
+                    : "El cliente paga el Bizum al número de ClicyVoy. Te pagamos tu parte como con tarjeta."
+                  : paid
                   ? "No le cobres nada más al cliente."
                   : job.payment_method === "cash"
                     ? "En mano. Al terminar, confirma que lo tienes."
@@ -455,7 +480,7 @@ export default function ActiveJob() {
       {/* Cobro en mano sin confirmar tras terminar: el recibo del cliente
           sigue en PENDIENTE hasta que el conductor confirme (decisión 31/08). */}
       {job.status === "delivered" &&
-        ["cash", "bizum"].includes(job.payment_method) &&
+        isCashLike(job, bizum) &&
         job.payment_status !== "paid" && (
           <div className="rounded-2xl border p-5 bg-amber-50 border-amber-200 space-y-3">
             <p className="font-heading font-semibold text-foreground">Cobro pendiente de confirmar</p>

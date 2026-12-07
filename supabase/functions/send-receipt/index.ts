@@ -26,6 +26,19 @@ function json(body: unknown, status = 200) {
 const esc = (s: unknown) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/**
+ * Datos del TITULAR de ClicyVoy (ajuste `issuer` de app_settings, migración
+ * 0038): «Nombre · NIF X · Dirección». Vacío o sin ajuste = cadena vacía y el
+ * recibo sale como siempre.
+ */
+function issuerLine(value: unknown): string {
+  const o = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const name = String(o.name ?? "").trim();
+  const nif = String(o.tax_id ?? "").trim();
+  const address = String(o.address ?? "").trim();
+  return [name, nif ? `NIF ${nif}` : "", address].filter(Boolean).join(" · ");
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -61,6 +74,9 @@ Deno.serve(async (req: Request) => {
   if (order.status !== "delivered") return json({ error: "El pedido aún no está entregado" }, 400);
 
   const ref = String(order.id).slice(0, 8).toUpperCase();
+  // Con la clave de servicio no pasa por la RLS (la 0038 cierra esta clave).
+  const { data: issuerRow } = await admin.from("app_settings").select("value").eq("key", "issuer").maybeSingle();
+  const titular = issuerLine(issuerRow?.value);
   const total = order.final_price || order.estimated_price || 0;
   const paid = order.payment_status === "paid";
   const date = new Date(order.delivery_time || order.created_date).toLocaleDateString("es-ES", {
@@ -79,12 +95,13 @@ Deno.serve(async (req: Request) => {
       <tr><td style="color:#64748B;padding:8px 4px;border-bottom:1px solid #E5E7EB">Cliente</td><td style="padding:8px 4px;border-bottom:1px solid #E5E7EB">${esc(order.client_name)}</td></tr>
       <tr><td style="color:#64748B;padding:8px 4px;border-bottom:1px solid #E5E7EB">Recogida</td><td style="padding:8px 4px;border-bottom:1px solid #E5E7EB">${esc(order.origin_address)}</td></tr>
       <tr><td style="color:#64748B;padding:8px 4px;border-bottom:1px solid #E5E7EB">Entrega</td><td style="padding:8px 4px;border-bottom:1px solid #E5E7EB">${esc(order.destination_address)}</td></tr>
-      <tr><td style="color:#64748B;padding:8px 4px;border-bottom:1px solid #E5E7EB">Pago</td><td style="padding:8px 4px;border-bottom:1px solid #E5E7EB">${order.payment_method === "card" ? "Tarjeta" : "Efectivo"} · ${paid ? "PAGADO" : "pendiente"}</td></tr>
+      <tr><td style="color:#64748B;padding:8px 4px;border-bottom:1px solid #E5E7EB">Pago</td><td style="padding:8px 4px;border-bottom:1px solid #E5E7EB">${order.payment_method === "card" ? "Tarjeta" : order.payment_method === "bizum" ? "Bizum" : "Efectivo"} · ${paid ? "PAGADO" : "pendiente"}</td></tr>
       ${order.tip_amount ? `<tr><td style="color:#64748B;padding:8px 4px;border-bottom:1px solid #E5E7EB">Propina al conductor</td><td style="padding:8px 4px;border-bottom:1px solid #E5E7EB">${esc(order.tip_amount)} €</td></tr>` : ""}
       <tr><td style="padding:12px 4px;font-size:17px;font-weight:800">Total del servicio</td><td style="padding:12px 4px;font-size:17px;font-weight:800;color:#7145d6">${esc(total)} €</td></tr>
     </table>
     <p style="color:#64748B;font-size:12px;margin-top:28px">
       Documento informativo del servicio prestado a través de clicyvoy.es.<br/>
+      ${titular ? `ClicyVoy es un servicio de ${esc(titular)}.<br/>` : ""}
       ¿Dudas? Responde a este correo indicando la referencia ${ref}.
     </p>
   </div>`;

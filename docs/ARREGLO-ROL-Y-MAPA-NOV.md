@@ -34,3 +34,32 @@ las calles reales y deslizarse; parado debe seguir "en vivo"; al desviarse > 150
 la linea se recalcula en 10-15 s; vigilar bateria del conductor.
 No probado en dispositivo: solo comprobaciones de codigo, empaquetado y 45 casos
 de los filtros.
+
+## Diciembre 2026: bateria del conductor (queja del dueno, 1-dic)
+Sin volver a los saltos (precision alta y mismo filtro de `geo.js`):
+- Captura cada 6 s (antes 4) en segundo plano; iOS agrupa en lotes de 6 s y
+  escribe como mucho cada 5,5 s. Version de opciones `4`: un servicio en curso
+  recibe las nuevas al reabrir la pantalla del servicio.
+- Distancia minima 0 A PROPOSITO (no 10 m): con distancia minima Android e iOS
+  no entregan nada con el conductor quieto, el mapa del cliente dejaria de
+  decir "en vivo" mientras carga y la tarea no podria enviar el latido. Los
+  ~10 m se aplican al enviar (`isStillRepeat`: a menos de 10 m o de su
+  precision del ultimo enviado, no se envia).
+- Parado de verdad (velocidad ~0 en 3 lecturas seguidas): una posicion cada
+  30 s (antes 20 s). `isParked` / `isParkedRepeat` en `geo.js`. Velocidad
+  desconocida = en marcha (se envia mas, nunca menos). "En vivo" en el mapa
+  del cliente dura 60 s, asi que sigue en vivo.
+- iOS: `activityType` AutomotiveNavigation y `pausesUpdatesAutomatically`
+  false (con pausa automatica y permiso "Al usar la app" iOS no reanuda en
+  segundo plano y la furgoneta se congelaria).
+- La pantalla del servicio (mapa propio del conductor) pasa de 3 s a 5 s.
+- El mapa del cliente desliza la furgoneta hasta 7 s (antes 4) para que con
+  posiciones cada 6 s no avance a tirones.
+- Se para del todo sin servicio: al terminar o cancelar (si no queda otro
+  servicio en marcha o a menos de 60 min), al pasar a No disponible, al cerrar
+  sesion y, nuevo, la propia tarea comprueba cada 5 min si sigue haciendo falta
+  (cliente que cancela o admin que reasigna con la app del conductor cerrada).
+  Sin red no se para (tunel). Un servicio programado para mas de 1 h despues
+  ya no arranca el GPS al abrir su pantalla.
+- Pruebas: `node mobile/scripts/tests/geo.test.mjs` (55 casos). Pendiente la
+  prueba en movil real (consumo en una jornada y trayecto por autovia).

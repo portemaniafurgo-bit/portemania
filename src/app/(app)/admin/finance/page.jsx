@@ -5,7 +5,8 @@ import { useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { useQuery } from "@tanstack/react-query";
 import { useTariffs } from "@/lib/tariffs";
-import { commissionOf, commissionPctOf, driverNetOf, grossOf } from "@/lib/commission";
+import { bizumToPlatform, commissionOf, commissionPctOf, driverNetOf, grossOf } from "@/lib/commission";
+import { useBizum } from "@/lib/bizum";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Euro, Download, Banknote, CreditCard } from "lucide-react";
@@ -26,6 +27,9 @@ function downloadCsv(filename, rows) {
 export default function AdminFinance() {
   const canRender = useAdminGuard();
   const tariffs = useTariffs();
+  // Bizum a ClicyVoy (0036): cuenta como tarjeta, solo en pedidos creados desde
+  // la fecha de activación; los anteriores siguen como efectivo.
+  const bizum = useBizum();
   const [period, setPeriod] = useState("month");
 
   const { data: orders = [] } = useQuery({
@@ -51,7 +55,7 @@ export default function AdminFinance() {
 
   // Liquidación por conductor:
   //  · efectivo: lo cobró el conductor → debe la comisión a la empresa
-  //  · tarjeta: lo cobró la empresa → debe su parte al conductor
+  //  · tarjeta (y Bizum a ClicyVoy, 0036): lo cobró la empresa → debe su parte al conductor
   //  · neto = tarjeta·(1−c) − efectivo·c  (positivo = pagar al conductor)
   const byDriver = {};
   for (const o of delivered) {
@@ -65,7 +69,7 @@ export default function AdminFinance() {
     b.driverShare += share;
     b.commission += fee;
     b.pcts.add(commissionPctOf(o, tariffs));
-    if (o.payment_method === "card") {
+    if (o.payment_method === "card" || bizumToPlatform(o, bizum)) {
       b.card += price(o);
       b.net += share; // lo cobró la empresa: le debe su parte
     } else {
@@ -98,7 +102,7 @@ export default function AdminFinance() {
         o.client_name, o.client_phone, o.driver_name,
         o.origin_address, o.destination_address, o.vehicle_type,
         price(o).toFixed(2),
-        o.payment_method === "card" ? "tarjeta" : "efectivo",
+        o.payment_method === "card" ? "tarjeta" : o.payment_method === "bizum" ? (bizumToPlatform(o, bizum) ? "Bizum a ClicyVoy" : "Bizum al conductor") : "efectivo",
         o.payment_status === "paid" ? "pagado" : "pendiente",
       ]),
     ]);

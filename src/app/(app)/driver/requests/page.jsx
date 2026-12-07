@@ -19,6 +19,7 @@ import { fetchMyDriverProfile, isDriverProfileIncomplete } from "@/lib/driverPro
 import { toast } from "@/components/ui/use-toast";
 import { serviceOf } from "@/lib/services";
 import { useState } from "react";
+import { ACTIVE_STATUSES, overlappingJobs, plannedStartOf } from "@/lib/activeJobs";
 
 export default function DriverRequests() {
   const { user } = useAuth();
@@ -111,6 +112,40 @@ export default function DriverRequests() {
     refetchInterval: 10000,
   });
   const myOfferFor = (requestId) => myOffers.find(o => o.request_id === requestId);
+
+  // Mis servicios vivos: los programados no impiden aceptar otros, pero si el
+  // nuevo cae a menos de 2 h de uno mío se avisa antes (sin impedirlo).
+  const { data: myJobs = [] } = useQuery({
+    queryKey: ["my-live-jobs", user?.id],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("transport_requests")
+        .select("id, status, origin_address, destination_address, scheduled_at, agreed_start_at, agreed_start_status")
+        .eq("driver_id", user.id)
+        .in("status", ACTIVE_STATUSES)
+        .limit(20);
+      return data || [];
+    },
+    enabled: !!user?.id,
+    refetchInterval: 30000,
+  });
+  const okToAccept = (req) => {
+    const clashes = overlappingJobs(req, myJobs);
+    if (!clashes.length) return true;
+    const lines = clashes
+      .slice(0, 3)
+      .map(job => {
+        const at = plannedStartOf(job);
+        const when = at && job.status === "accepted"
+          ? at.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })
+          : "en curso ahora";
+        return `· ${when}: ${job.origin_address || "recogida"} → ${job.destination_address || "entrega"}`;
+      })
+      .join("\n");
+    return window.confirm(
+      `Este pedido queda a menos de 2 horas de otro servicio tuyo:\n${lines}\n\n¿Aceptarlo igualmente?`,
+    );
+  };
 
   // El conductor acepta el precio que propuso el cliente (RPC: fija el
   // final_price pactado, cosa que un update directo no puede por el trigger).
@@ -391,7 +426,7 @@ export default function DriverRequests() {
                 <div className="flex gap-2">
                   <Button
                     className="flex-1 rounded-xl gap-2"
-                    onClick={() => acceptMutation.mutate(req.id)}
+                    onClick={() => okToAccept(req) && acceptMutation.mutate(req.id)}
                     disabled={acceptMutation.isPending || isUnavailable}
                   >
                     <Check className="w-4 h-4" /> Aceptar servicio
@@ -403,7 +438,7 @@ export default function DriverRequests() {
                 <div className="space-y-2">
                   <Button
                     className="w-full rounded-xl gap-2"
-                    onClick={() => acceptAtClientPrice.mutate(req.id)}
+                    onClick={() => okToAccept(req) && acceptAtClientPrice.mutate(req.id)}
                     disabled={acceptAtClientPrice.isPending || isUnavailable}
                   >
                     <Check className="w-4 h-4" /> Aceptar · cobras {eur(netIfAccepted(req))}

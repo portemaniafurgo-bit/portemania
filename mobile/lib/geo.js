@@ -116,6 +116,37 @@ export function isStillRepeat(last, fix) {
 }
 
 /**
+ * Parado DE VERDAD (diciembre 2026, ahorro de batería): si las últimas 3
+ * lecturas del GPS dan velocidad ~0 (menos de 0,8 m/s, unos 3 km/h), el
+ * conductor está cargando o esperando. Entonces solo se ENVÍA al servidor una
+ * posición cada 30 s (en vez de cada 20 s), siempre que no se haya movido más
+ * de 25 m (o de la precisión del fix). El filtro de fixes (pickFix) y el de
+ * ruido (isStillRepeat) siguen igual: esto solo espacia el latido.
+ * Velocidad desconocida (el GPS da -1 o nada) = no se considera parado.
+ */
+export const PARKED_SPEED_MS = 0.8;
+export const PARKED_MIN_READINGS = 3;
+export const PARKED_WRITE_MS = 30_000;
+export const PARKED_RADIUS_M = 25;
+
+/** `speeds`: velocidades (m/s) de las últimas lecturas, la más nueva al final. */
+export function isParked(speeds) {
+  const recent = (speeds || []).slice(-PARKED_MIN_READINGS);
+  return (
+    recent.length >= PARKED_MIN_READINGS &&
+    recent.every(s => typeof s === "number" && Number.isFinite(s) && s >= 0 && s < PARKED_SPEED_MS)
+  );
+}
+
+/** Con el conductor parado (isParked), ¿este fix se puede saltar sin enviarlo? */
+export function isParkedRepeat(last, fix, parked) {
+  if (!parked || !last || !fix || !Number.isFinite(last.ts) || !Number.isFinite(fix.ts)) return false;
+  return (
+    metersBetween(last, fix) < Math.max(PARKED_RADIUS_M, fix.acc || 0) && fix.ts - last.ts < PARKED_WRITE_MS
+  );
+}
+
+/**
  * Proyección local en metros alrededor de `origin` (equirectangular). Para
  * distancias de una ciudad o un tramo de autovía el error es despreciable.
  */
@@ -169,12 +200,14 @@ export function polylineLength(line) {
 /** Saltos a partir de los cuales la furgoneta se coloca sin deslizarse. */
 export const SNAP_DISTANCE_M = 1500;
 export const SNAP_GAP_MS = 60_000;
-export const MAX_GLIDE_MS = 4000;
+// 7 s y no 4: desde diciembre el GPS da una posición cada 6 s; con tope de 4 s
+// la furgoneta se deslizaba 4 s y se quedaba quieta 2.
+export const MAX_GLIDE_MS = 7000;
 
 /**
  * Cómo pasar de la posición pintada a la nueva: `{ instant: true }` o
  * `{ instant: false, durationMs }`. Se desliza durante el tiempo que separa
- * los dos fixes (tope 4 s), así la furgoneta va a ritmo real. Si el salto es
+ * los dos fixes (tope 7 s), así la furgoneta va a ritmo real. Si el salto es
  * de más de 1,5 km o el fix anterior tiene más de 60 s, se coloca de golpe:
  * deslizar por encima de manzanas enteras sería inventarse el recorrido.
  */

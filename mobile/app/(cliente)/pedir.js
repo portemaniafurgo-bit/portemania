@@ -14,6 +14,7 @@ import { SERVICE_KEYS, SERVICES } from "../../lib/services";
 import { INCLUDED_HOURS, offerFloor, servicePriceFrom } from "../../lib/tariffs";
 import { pickPhotos, takePhoto } from "../../lib/photos";
 import { CARD_LABEL } from "../../lib/payment";
+import { bizumOption, useBizum } from "../../lib/bizum";
 import { euro } from "../../lib/money";
 import { useBottomPadding } from "../../lib/layout";
 import { Body, Button, Caption, ErrorText, Field, Heading, Overline, Title } from "../../components/ui";
@@ -26,6 +27,7 @@ import AddressField from "../../components/AddressField";
 import FloorPicker from "../../components/FloorPicker";
 import RecentAddresses from "../../components/RecentAddresses";
 import AddressMapHero from "../../components/AddressMapHero";
+import { useAvailableDrivers } from "../../lib/availableDrivers";
 import ServiceIcon from "../../components/ServiceIcon";
 import { colors, radius, spacing } from "../../theme";
 
@@ -86,6 +88,10 @@ export default function Pedir() {
   } = wizard;
 
   const [step, setStep] = useState(0);
+  // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
+  const bizumOpt = bizumOption(useBizum());
+  // Mapa del inicio: furgonetas disponibles en posición aproximada (0037).
+  const nearby = useAvailableDrivers(step === 0);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -488,6 +494,18 @@ export default function Pedir() {
       {/* ---------- Paso 1: servicio (canvas 1b) ---------- */}
       {step === 0 && (
         <>
+          {nearby && nearby.total > 0 ? (
+            <View style={styles.nearbyCard}>
+              <AddressMapHero height={150} vans={nearby.points} />
+              <View style={styles.nearbyBar}>
+                <View style={styles.nearbyDot} />
+                <Text style={styles.nearbyText}>
+                  {nearby.total === 1 ? "1 conductor disponible" : `${nearby.total} conductores disponibles`}
+                </Text>
+                <Text style={styles.nearbyHint}>posición aproximada</Text>
+              </View>
+            </View>
+          ) : null}
           {SERVICE_KEYS.map(key => {
             const item = SERVICES[key];
             const price = servicePriceFrom(tariffs, key);
@@ -896,6 +914,19 @@ export default function Pedir() {
             ) : null}
           </View>
 
+          {/* Avisos de responsabilidad (BORRADOR pendiente de abogado:
+              docs/TEXTOS-RESPONSABILIDAD-BORRADOR.md). */}
+          <View style={styles.note}>
+            <Ionicons name="information-circle-outline" size={16} color={colors.primary} />
+            <Text style={styles.noteText}>
+              Solo se presta lo que contratas en este pedido. El conductor comprueba al aceptarlo que tu
+              carga le cabe.
+              {service.key === "paquete"
+                ? " Al publicar declaras qué envías y que no es mercancía prohibida."
+                : ""}
+            </Text>
+          </View>
+
           <View style={styles.plainCard}>
             <Overline>PAGO</Overline>
             <Option
@@ -905,8 +936,8 @@ export default function Pedir() {
               onPress={() => update("payment_method", "card")}
             />
             <Option
-              label="Bizum al conductor"
-              description="Antes, durante o al terminar: como acordéis"
+              label={bizumOpt.label}
+              description={bizumOpt.label === "Bizum al conductor" ? "Antes, durante o al terminar: como acordéis" : bizumOpt.hint}
               selected={form.payment_method === "bizum"}
               onPress={() => update("payment_method", "bizum")}
             />
@@ -944,6 +975,17 @@ export default function Pedir() {
 }
 
 const styles = StyleSheet.create({
+  nearbyCard: {
+    borderRadius: radius.lg,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.card,
+  },
+  nearbyBar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md },
+  nearbyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.success },
+  nearbyText: { flex: 1, fontSize: 14, fontFamily: "DMSans_700Bold", color: colors.foreground },
+  nearbyHint: { fontSize: 12, fontFamily: "DMSans_400Regular", color: colors.mutedForeground },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   // Tarjeta del canvas: blanca, radio 20, sin borde y con sombra plana.
   plainCard: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 16, gap: spacing.md },

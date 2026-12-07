@@ -3,6 +3,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors } from "../../theme";
 import { useAuth } from "../../lib/auth";
 import { BadgesProvider, badgeLabel, useBadges } from "../../lib/badges";
+import { useDriverActivity } from "../../lib/activity";
 
 /**
  * Experiencia de CONDUCTOR. Misma app que la del cliente: el rol de la cuenta
@@ -11,6 +12,8 @@ import { BadgesProvider, badgeLabel, useBadges } from "../../lib/badges";
 export default function ConductorLayout() {
   const { user } = useAuth();
   const pathname = usePathname();
+  // Abrir la app (o volver a ella) cuenta como actividad: ver lib/activity.js.
+  useDriverActivity(user?.id);
   // Un solo canal de avisos para todas las pestañas (lib/badges.js).
   return (
     <BadgesProvider role="driver" userId={user?.id} pathname={pathname}>

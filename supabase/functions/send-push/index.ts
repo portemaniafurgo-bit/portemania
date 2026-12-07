@@ -203,6 +203,49 @@ Deno.serve(async (req: Request) => {
     return json({ sent });
   }
 
+  // ---------- Conductor «disponible» 24 h sin actividad (0035) ----------
+  // Tampoco van ligados a un pedido: los dispara el job horario
+  // check_idle_drivers, que ANTES deja la marca en la BD. Aquí solo se avisa a
+  // quien tiene esa marca de hace menos de 50 min (el job corre cada hora), así
+  // que una llamada repetida como mucho reenvía un aviso que ya era cierto. Sin
+  // order_id en los datos: las apps viejas, al tocarlo, solo abren la app.
+  if (mode === "driver_idle_check" || mode === "driver_idle_off") {
+    const since = new Date(Date.now() - 50 * 60 * 1000).toISOString();
+    const query = admin.from("driver_profiles").select("email").eq("status", "verified");
+    const { data: drivers } =
+      mode === "driver_idle_check"
+        ? await query.eq("is_available", true).gte("idle_asked_at", since)
+        : await query.eq("is_available", false).gte("idle_off_at", since);
+    const emails = (drivers || [])
+      .map((d: { email?: string | null }) => (d.email || "").toLowerCase())
+      .filter(Boolean);
+    if (!emails.length) return json({ sent: 0, total: 0 });
+
+    const { data: profs } = await admin.from("profiles").select("id").in("email", emails);
+    const tokens = await tokensFor(admin, (profs || []).map((p: { id: string }) => p.id));
+    return json(
+      mode === "driver_idle_check"
+        ? await push(
+            admin,
+            tokens,
+            "¿Sigues disponible?",
+            "Abre ClicyVoy para seguir recibiendo pedidos.",
+            { mode },
+            CHANNEL_STATUS,
+            { tag: "driver_idle", collapseId: "driver_idle" },
+          )
+        : await push(
+            admin,
+            tokens,
+            "Te hemos puesto como no disponible",
+            "Actívate cuando quieras desde ClicyVoy.",
+            { mode },
+            CHANNEL_STATUS,
+            { tag: "driver_idle", collapseId: "driver_idle" },
+          ),
+    );
+  }
+
   if (!body.order_id) return json({ error: "order_id es obligatorio" }, 400);
   const { data: order } = await admin
     .from("transport_requests")

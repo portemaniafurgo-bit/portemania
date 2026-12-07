@@ -4,7 +4,8 @@ import { SERVICE_ICONS } from "./ServiceIcon";
 import TrackingMap from "./TrackingMap";
 import { Button } from "./ui";
 import { euro } from "../lib/money";
-import { netFromGross } from "../lib/commission";
+import { bizumToPlatform, netFromGross } from "../lib/commission";
+import { useBizum } from "../lib/bizum";
 import { colors, radius, spacing } from "../theme";
 
 /**
@@ -32,6 +33,7 @@ export default function OfferCard({
   // (un pedido libre aún no tiene la suya sellada).
   pct,
 }) {
+  const bizum = useBizum();
   const originFloor = floorLabel(order.origin_floors, order.origin_has_lift);
   const destFloor = floorLabel(order.destination_floors, order.destination_has_lift);
   const price = negotiable ? order.proposed_price : order.estimated_price;
@@ -114,7 +116,9 @@ export default function OfferCard({
             {order.payment_method === "cash"
               ? "cobro en efectivo"
               : order.payment_method === "bizum"
-                ? "cobro por Bizum"
+                ? bizumToPlatform(order, bizum)
+                  ? "Bizum a ClicyVoy: no cobras en mano"
+                  : "cobro por Bizum"
                 : "pago con tarjeta"}
           </Text>
         </View>

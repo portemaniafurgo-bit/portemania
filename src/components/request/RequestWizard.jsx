@@ -38,6 +38,7 @@ import GoogleIcon from "@/components/GoogleIcon";
 import { INCLUDED_HOURS } from "@/lib/pricing";
 import { buildRequestHref, readRequestDraft } from "@/lib/requestIntent";
 import { ZONES } from "@/lib/zones";
+import { bizumToPlatformNow, useBizum } from "@/lib/bizum";
 
 const TOTAL_STEPS = 4;
 
@@ -67,6 +68,9 @@ export default function RequestWizard({ authenticated = false, user = null }) {
   });
 
   const [step, setStep] = useState(1);
+  // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
+  const bizum = useBizum();
+  const bizumPlatform = bizumToPlatformNow(bizum);
   const [loading, setLoading] = useState(false);
   const [duplicateWarning, setDuplicateWarning] = useState(false);
 
@@ -655,6 +659,14 @@ export default function RequestWizard({ authenticated = false, user = null }) {
 
             <PriceSummary quote={quote} />
 
+            {/* Avisos de responsabilidad (BORRADOR pendiente de abogado:
+                docs/TEXTOS-RESPONSABILIDAD-BORRADOR.md). */}
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Solo se presta lo que contratas en este pedido. El conductor comprueba al aceptarlo que tu carga
+              le cabe.
+              {service.key === "paquete" ? " Al publicar declaras qué envías y que no es mercancía prohibida." : ""}
+            </p>
+
             {/* La negociación vive SOLO en la app (decisión 27/08): aquí,
                 el banner que lleva a descargarla. */}
             <AppBanner />
@@ -665,7 +677,12 @@ export default function RequestWizard({ authenticated = false, user = null }) {
                 <div className="grid grid-cols-3 gap-3">
                   {[
                     { key: "card", icon: CreditCard, label: "Tarjeta", hint: "Pago seguro online" },
-                    { key: "bizum", icon: Smartphone, label: "Bizum", hint: "Al móvil del conductor" },
+                    {
+                      key: "bizum",
+                      icon: Smartphone,
+                      label: "Bizum",
+                      hint: bizumPlatform ? `A ClicyVoy (${bizum.phone || "nuestro número"})` : "Al móvil del conductor",
+                    },
                     { key: "cash", icon: Banknote, label: "Efectivo", hint: "Al conductor" },
                   ].map(({ key, icon: Icon, label, hint }) => (
                     <button
@@ -686,6 +703,12 @@ export default function RequestWizard({ authenticated = false, user = null }) {
                     </button>
                   ))}
                 </div>
+                {form.payment_method === "bizum" && bizumPlatform && (
+                  <p className="text-xs text-muted-foreground">
+                    Paga por Bizum al {bizum.phone || "número de ClicyVoy"} indicando la referencia del pedido
+                    (la verás al publicarlo). No pagues nada en mano al conductor.
+                  </p>
+                )}
               </div>
             ) : (
               // Publicar exige cuenta (decisión 31/08): con Google, el pedido

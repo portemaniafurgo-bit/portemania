@@ -387,6 +387,18 @@ check('al entregar se conserva la sellada (25)', (await pctOf(R2)) === 25);
 await su(`update public.transport_requests set commission_pct = 20 where id = $1`, [R2]);
 check('el servidor (postgres) puede corregirla a mano', (await pctOf(R2)) === 20);
 
+// ---------- reasignación del admin de un pedido YA entregado: no re-sella ----------
+await setTariff(35);
+await as(U.admin, `update public.transport_requests set driver_id = $2, driver_name = 'Dani' where id = $1`, [R2, U.drv]);
+check('entregado + reasignación del admin: conserva la sellada (20, no 35)', (await pctOf(R2)) === 20);
+await as(U.admin, `update public.transport_requests set driver_id = null, driver_name = null where id = $1`, [R2]);
+check('entregado + admin quita el conductor: no se limpia (20)', (await pctOf(R2)) === 20);
+await as(U.admin, `update public.transport_requests set commission_pct = 1 where id = $1`, [R2]);
+check('entregado: el staff sigue sin poder escribirla (20)', (await pctOf(R2)) === 20);
+await su(`update public.transport_requests set driver_id = $2, commission_pct = 18 where id = $1`, [R2, U.drv2]);
+check('entregado: el servidor sí puede fijarla a mano al reasignar (18)', (await pctOf(R2)) === 18);
+await setTariff(25);
+
 // ---------- tarifa sin commission_pct: NULL, no un número inventado ----------
 await su(`update public.app_settings set value = value - 'commission_pct' where key = 'tariffs'`);
 const R3 = (await su(`insert into public.transport_requests (created_by_id, status, estimated_price) values ($1, 'pending', 50) returning id`, [U.c1])).rows[0].id;

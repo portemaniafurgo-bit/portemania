@@ -34,6 +34,7 @@ import DeliveryProof from "../../../components/DeliveryProof";
 import PickupAuthorization from "../../../components/PickupAuthorization";
 import ChatBubbleButton from "../../../components/ChatBubbleButton";
 import { downloadReceipt, shareReceipt } from "../../../lib/receipt";
+import { bizumInfo, useBizum } from "../../../lib/bizum";
 import { useBottomPadding } from "../../../lib/layout";
 import { colors, radius, spacing } from "../../../theme";
 import { iosBackHeader } from "../../../components/HeaderBack";
@@ -78,6 +79,8 @@ export default function OrderDetail() {
   const dialog = useDialog();
   const { user, mode } = useAuth();
   const { order, driver, loading, patchOrder } = useOrder(id);
+  // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
+  const bizum = useBizum();
   // Sondeo de rescate solo con el pedido en curso; el historial no sondea.
   const driverLocation = useDriverLocation(driver, {
     active: ["accepted", "in_transit", "picked_up"].includes(order?.status),
@@ -739,11 +742,24 @@ export default function OrderDetail() {
               <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
                 <Ionicons name="phone-portrait-outline" size={20} color={colors.primary} />
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Title>Pago por Bizum al conductor</Title>
-                  <Caption>
-                    Se lo envías a su móvil cuando acordéis: antes, durante o al terminar. Él
-                    confirmará el cobro y tu recibo quedará como pagado.
-                  </Caption>
+                  {bizumInfo(order, bizum).toPlatform ? (
+                    <>
+                      <Title>Paga por Bizum a ClicyVoy</Title>
+                      <Caption>{bizumInfo(order, bizum).clientLine}</Caption>
+                      <Caption>
+                        Bizum pendiente de confirmar: cuando lo recibamos, tu recibo quedará como
+                        pagado. No pagues nada en mano al conductor.
+                      </Caption>
+                    </>
+                  ) : (
+                    <>
+                      <Title>Pago por Bizum al conductor</Title>
+                      <Caption>
+                        Se lo envías a su móvil cuando acordéis: antes, durante o al terminar. Él
+                        confirmará el cobro y tu recibo quedará como pagado.
+                      </Caption>
+                    </>
+                  )}
                 </View>
               </View>
             </Card>

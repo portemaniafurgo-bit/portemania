@@ -39,6 +39,7 @@ import PickupAuthorizationCard from "@/components/order/PickupAuthorizationCard"
 import OrderExtras, { InvoiceNote } from "@/components/order/OrderExtras";
 import { fetchRouteEta, geocodeAlbacete, distanceKm } from "@/lib/eta";
 import { serviceOf } from "@/lib/services";
+import { bizumInfo, useBizum } from "@/lib/bizum";
 
 // Una posición se considera "en vivo" si se escribió hace menos de un minuto.
 // El conductor la publica cada 15 s desde la web (y cada ~10 s desde la app),
@@ -61,6 +62,8 @@ export default function OrderDetail() {
   const { user } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
+  // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
+  const bizum = useBizum();
 
   const [message, setMessage] = useState("");
   const [rating, setRating] = useState(0);
@@ -670,7 +673,9 @@ export default function OrderDetail() {
               <Banknote className="w-3.5 h-3.5" />
               {order.payment_status === "paid"
                 ? "Pagado por Bizum"
-                : "Bizum al conductor · antes, durante o al final"}
+                : bizumInfo(order, bizum).toPlatform
+                  ? `${bizumInfo(order, bizum).clientLine} Bizum pendiente de confirmar.`
+                  : "Bizum al conductor · antes, durante o al final"}
             </div>
           )}
         </div>

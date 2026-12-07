@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Stack } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { CARD_LABEL, getDefaultPayment, setDefaultPayment } from "../../lib/payment";
+import { bizumOption, useBizum } from "../../lib/bizum";
 import { Caption, Card, Heading, Screen, Title } from "../../components/ui";
 import { colors, spacing } from "../../theme";
 import { iosBackHeader } from "../../components/HeaderBack";
@@ -35,6 +36,9 @@ const OPTIONS = [
 
 export default function MetodosDePago() {
   const [value, setValue] = useState(null);
+  // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
+  const bizumOpt = bizumOption(useBizum());
+  const options = OPTIONS.map(o => (o.key === "bizum" ? { ...o, ...bizumOpt } : o));
 
   useEffect(() => {
     getDefaultPayment().then(setValue);
@@ -53,7 +57,7 @@ export default function MetodosDePago() {
         Es solo tu opción por defecto: en cada pedido puedes cambiarla antes de publicar.
       </Caption>
 
-      {OPTIONS.map(option => {
+      {options.map(option => {
         const active = value === option.key;
         return (
           <Pressable key={option.key} onPress={() => choose(option.key)}>

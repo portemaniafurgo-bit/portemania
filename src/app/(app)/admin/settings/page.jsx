@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Percent, Globe, Loader2, Save, Package, Home, Truck, Store } from "lucide-react";
 import { useAdminGuard } from "@/lib/useAdminGuard";
+import BusinessSettings from "@/components/admin/BusinessSettings";
 
 /**
  * Tarifas por servicio. Lo que se guarda aquí es lo que cobran la web, el
@@ -216,6 +217,9 @@ export default function AdminSettings() {
         {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
         Guardar tarifas
       </Button>
+
+      {/* Bizum (0036) y datos del titular (0038): cada uno con su botón. */}
+      <BusinessSettings />
 
       <div className="bg-card rounded-2xl border border-border p-5 space-y-3">
         <h2 className="font-heading font-semibold text-foreground flex items-center gap-2">

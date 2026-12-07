@@ -90,11 +90,25 @@ ok("polilinea de un punto: null", g.distanceToPolyline({ lat: 1, lng: 1 }, [{ la
 const a = { lat: 38.99, lng: -1.85 }, b = { lat: 38.99 + dLat(50), lng: -1.85 };
 ok("50 m, fixes a 4 s: desliza 4 s", JSON.stringify(g.glidePlan(a, b, 4000)) === '{"instant":false,"durationMs":4000}');
 ok("50 m, fixes a 2,5 s: desliza 2,5 s", g.glidePlan(a, b, 2500).durationMs === 2500);
-ok("fixes a 10 s: tope de 4 s", g.glidePlan(a, b, 10_000).durationMs === 4000);
+ok("fixes a 6 s (captura de diciembre): desliza 6 s", g.glidePlan(a, b, 6000).durationMs === 6000);
+ok("fixes a 10 s: tope de 7 s", g.glidePlan(a, b, 10_000).durationMs === 7000);
 ok("salto > 1,5 km: instantaneo", g.glidePlan(a, { lat: 38.99 + dLat(1600), lng: -1.85 }, 4000).instant === true);
 ok("fix anterior de hace 61 s: instantaneo", g.glidePlan(a, b, 61_000).instant === true);
 ok("hueco 0 o negativo: instantaneo", g.glidePlan(a, b, 0).instant && g.glidePlan(a, b, -5).instant);
 const m = g.lerpPoint(a, b, 0.5);
 ok("lerp a mitad", Math.abs(g.metersBetween(a, m) - 25) < 0.5, `${g.metersBetween(a, m).toFixed(2)} m`);
 ok("lerp acota t (t=2 -> destino)", g.lerpPoint(a, b, 2).lat === b.lat);
+
+// (4) Parado de verdad: se espacia el envio a 30 s (diciembre 2026)
+ok("(4) isParked: 3 lecturas a ~0 m/s", g.isParked([5, 0, 0.2, 0.1]) === true);
+ok("(4) isParked: solo 2 lecturas", g.isParked([0, 0]) === false);
+ok("(4) isParked: una a 2 m/s entre las 3 ultimas", g.isParked([0, 2, 0]) === false);
+ok("(4) isParked: velocidad desconocida (-1 / null) no cuenta", g.isParked([0, -1, 0]) === false && g.isParked([0, null, 0]) === false);
+const wp = { lat: 38.99, lng: -1.85, ts: T0, acc: 8 };
+const fp = (m, acc, dt) => ({ lat: 38.99 + dLat(m), lng: -1.85, acc, ts: T0 + dt });
+ok("(4) parado: 10 m a los 22 s -> no se envia (antes si, a los 20 s)", g.isParkedRepeat(wp, fp(10, 8, 22_000), true) === true);
+ok("(4) parado: 10 m a los 30 s -> si se envia (latido)", g.isParkedRepeat(wp, fp(10, 8, 30_000), true) === false);
+ok("(4) parado pero se ha movido 40 m -> se envia", g.isParkedRepeat(wp, fp(40, 8, 10_000), true) === false);
+ok("(4) en marcha (no parado) -> nunca se salta por esto", g.isParkedRepeat(wp, fp(5, 8, 22_000), false) === false);
+ok("(4) sin ultimo enviado -> se envia", g.isParkedRepeat(null, fp(0, 8, 22_000), true) === false);
 console.log(`\n${pass} OK, ${fail} FAIL`);

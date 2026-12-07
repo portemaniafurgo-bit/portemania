@@ -4,7 +4,8 @@ import * as TaskManager from "expo-task-manager";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { requestForegroundLocation, requestTrackingBackgroundLocation } from "./locationDisclosure";
 import { supabase } from "./supabase";
-import { isStillRepeat, metersBetween, pickFix } from "./geo";
+import { isParked, isParkedRepeat, isStillRepeat, metersBetween, pickFix } from "./geo";
+import { ACTIVE_STATUSES, isActiveJob } from "./activeJobs";
 
 /**
  * Posición del conductor en SEGUNDO PLANO. Es la funcionalidad que justifica la
@@ -25,17 +26,21 @@ const ARRIVAL_RADIUS_M = 150;
 // viejos y saltos imposibles. Vive en AsyncStorage porque la tarea puede
 // arrancar en un proceso nuevo (app cerrada) sin estado de módulo.
 const LAST_FIX_KEY = "driver_last_fix";
+// Última comprobación de «¿sigue haciendo falta el GPS?» (checkStillNeeded).
+const NEED_CHECK_KEY = "driver_tracking_need_check";
+const NEED_CHECK_MS = 5 * 60 * 1000;
 // Versión de las opciones de captura. Si un conductor está a mitad de servicio
 // cuando llega una actualización, el seguimiento ya está arrancado con las
 // opciones viejas: al ver otra versión se le pasan las nuevas (startTracking).
 const OPTIONS_VERSION_KEY = "driver_tracking_options_v";
-const OPTIONS_VERSION = "3";
+// "4" (diciembre 2026): captura cada 6 s en vez de 4 (ahorro de batería).
+const OPTIONS_VERSION = "4";
 // Última renovación forzada de la sesión. En AsyncStorage y no solo en
 // memoria: Android recrea a menudo el contexto JS sin interfaz y el límite de
 // una cada 2 min se reiniciaría con él.
 const FORCED_REFRESH_KEY = "driver_last_forced_refresh";
 // iPhone: separación mínima entre dos escrituras de posición (ver handleLocations).
-const IOS_MIN_WRITE_GAP_MS = 3500;
+const IOS_MIN_WRITE_GAP_MS = 5500;
 
 /**
  * Opciones de captura.
@@ -45,7 +50,7 @@ const IOS_MIN_WRITE_GAP_MS = 3500;
  *   de expo-location); solo cambian el intervalo y la distancia por defecto,
  *   que aquí se fijan a mano. Con `Balanced` (lo de antes) Android tiraba de
  *   wifi y antenas: posiciones a 50-100 m, en otra calle.
- * - Cada 4 s, sin distancia mínima: el cliente ve avanzar la furgoneta de
+ * - (Noviembre; desde diciembre cada 6 s, ver abajo.) Cada 4 s, sin distancia mínima: el cliente ve avanzar la furgoneta de
  *   verdad, también a 120 km/h por la autovía (antes, cada 10 s, eran saltos
  *   de 300 m). Sin distancia mínima, un conductor parado sigue dando señal;
  *   la tarea solo escribe una vez cada 20 s mientras no se mueva (ver
@@ -53,10 +58,26 @@ const IOS_MIN_WRITE_GAP_MS = 3500;
  * - Gasta más batería, pero el seguimiento SOLO corre con un servicio en
  *   curso (se para al finalizar, cancelar o pasar a No disponible) y el
  *   conductor suele ir con el móvil cargando en el coche: compensa.
+ *
+ * Diciembre 2026 (queja de batería del dueño, 1-dic), sin volver a los saltos:
+ * - Precisión alta igual, pero cada 6 s en vez de 4: un tercio menos de
+ *   despertares del GPS y de escrituras en marcha. A 120 km/h son 200 m entre
+ *   posiciones; el mapa del cliente las une deslizándose (glidePlan, tope 7 s).
+ * - Distancia mínima 0 a propósito, y no 10 m: con distancia mínima Android e
+ *   iOS NO entregan nada mientras el conductor está quieto, la posición dejaría
+ *   de constar como «en vivo» en el mapa del cliente mientras carga, y la tarea
+ *   no podría ni enviar el latido. Los «10 m» se aplican al ENVIAR: un fix a
+ *   menos de 10 m (o de su precisión) del último enviado no se envía
+ *   (isStillRepeat).
+ * - Parado de verdad (velocidad ~0 en 3 lecturas seguidas): solo se envía una
+ *   posición cada 30 s (isParked / isParkedRepeat en lib/geo.js).
+ * - Si ya no queda ningún servicio que lo necesite (el cliente canceló con la
+ *   app del conductor cerrada, el admin lo reasignó…), la propia tarea se para
+ *   sola (comprobación cada 5 min, ver checkStillNeeded).
  */
 const CAPTURE_OPTIONS = {
   accuracy: Location.Accuracy.High,
-  timeInterval: 4000,
+  timeInterval: 6000,
   distanceInterval: 0,
   pausesUpdatesAutomatically: false,
   // Android exige una notificación persistente para el servicio en primer
@@ -71,15 +92,20 @@ const CAPTURE_OPTIONS = {
   // decirle al sistema que es navegación en coche (filtra mejor y no corta en
   // los semáforos), enseñar el indicador azul de «usando tu ubicación» (con él
   // iOS sigue enviando posiciones en segundo plano aunque solo haya permiso
-  // «Al usar la app») y no pausar nunca. Con la app en segundo plano iOS da
-  // una posición por segundo: se juntan en lotes de 4 s, como en Android.
+  // «Al usar la app») y no pausar nunca: con pausa automática iOS puede dejar
+  // de enviar posiciones en un semáforo largo o mientras carga y, con permiso
+  // «Al usar la app», no las reanuda hasta que se abre la app (la furgoneta se
+  // congelaría en el mapa del cliente). El ahorro en iPhone viene de
+  // AutomotiveNavigation (filtra lecturas inútiles) y del envío espaciado.
+  // Con la app en segundo plano iOS da una posición por segundo: se juntan en
+  // lotes de 6 s, como en Android.
   // Solo se añade en iOS: las opciones de Android no cambian (ni su versión).
   ...(Platform.OS === "ios"
     ? {
         activityType: Location.ActivityType.AutomotiveNavigation,
         showsBackgroundLocationIndicator: true,
         pausesUpdatesAutomatically: false,
-        deferredUpdatesInterval: 4000,
+        deferredUpdatesInterval: 6000,
       }
     : {}),
 };
@@ -238,12 +264,30 @@ async function writeFix(profileId, fix) {
   return !error && !!data?.length;
 }
 
+/** Velocidades (m/s) de las últimas lecturas del GPS, la más nueva al final.
+ *  En memoria: si Android recrea la tarea se empieza de cero (= «en marcha»,
+ *  que es lo prudente: se envía más, nunca menos). */
+let recentSpeeds = [];
+function rememberSpeeds(locations) {
+  const sorted = [...(locations || [])].sort((a, b) => (a?.timestamp || 0) - (b?.timestamp || 0));
+  for (const loc of sorted) {
+    const speed = loc?.coords?.speed;
+    recentSpeeds.push(typeof speed === "number" && Number.isFinite(speed) ? speed : NaN);
+  }
+  recentSpeeds = recentSpeeds.slice(-5);
+}
+
 async function handleLocations(locations) {
+  // Sin servicio que lo necesite, la tarea se para sola (cada 5 min se mira).
+  await withTimeout(checkStillNeeded(), 10_000).catch(() => {});
   // El id del perfil se guardó al arrancar: esta tarea se ejecuta fuera de
   // React (incluso con la app cerrada), así que no puede rehacer el lookup por
   // email ni leer estado de la interfaz.
   const profileId = await AsyncStorage.getItem(PROFILE_KEY);
   if (!profileId) return;
+  // TODAS las lecturas cuentan para saber si está parado, también las que
+  // luego no se envían (si no, solo se verían las que pasan los filtros).
+  rememberSpeeds(locations);
 
   // Del lote, el fix más reciente con buena precisión, no a ciegas el último:
   // ver pickFix en lib/geo.js.
@@ -253,9 +297,11 @@ async function handleLocations(locations) {
   // Parado: dentro del ruido del GPS y hace menos de 20 s de lo escrito. No se
   // escribe ni se toca lo guardado, para que la cuenta de 20 s siga corriendo.
   if (isStillRepeat(last, fix)) return;
+  // Parado de verdad (velocidad ~0 en las últimas lecturas): latido cada 30 s.
+  if (isParkedRepeat(last, fix, isParked(recentSpeeds))) return;
   // iPhone: con la app delante iOS entrega una posición por segundo sin
-  // agruparlas (el lote de 4 s solo vale en segundo plano). Como mucho una
-  // escritura cada ~3,5 s, como en Android; lo saltado no se pierde, el
+  // agruparlas (el lote de 6 s solo vale en segundo plano). Como mucho una
+  // escritura cada ~5,5 s, como en Android; lo saltado no se pierde, el
   // siguiente fix trae la posición más nueva. Va después de isStillRepeat
   // para no tocar el latido del conductor parado (cada 20 s).
   if (Platform.OS === "ios" && last && fix.ts - last.ts < IOS_MIN_WRITE_GAP_MS) return;
@@ -319,6 +365,9 @@ export async function startTracking(profileId) {
     return {
       ok: false,
       declined: !!foreground.declined,
+      // Denegado «para siempre»: el sistema ya no vuelve a preguntar y solo
+      // se arregla desde los Ajustes del teléfono (la pantalla ofrece abrirlos).
+      needsSettings: !foreground.declined && foreground.canAskAgain === false,
       reason: foreground.declined
         ? "Has elegido «Ahora no» en el aviso de ubicación: el cliente no puede seguirte. Pulsa «Activar seguimiento» cuando quieras."
         : "Necesitamos tu ubicación para que el cliente te siga.",
@@ -342,6 +391,7 @@ export async function startTracking(profileId) {
     return {
       ok: false,
       declined: !!background.declined,
+      needsSettings: !background.declined && background.canAskAgain === false,
       reason: background.declined
         ? "Has elegido «Ahora no» en el aviso de ubicación: el cliente no puede seguirte. Pulsa «Activar seguimiento» cuando quieras."
         : "Falta el permiso «Permitir todo el tiempo». Sin él tu posición deja de actualizarse al bloquear el móvil.",
@@ -383,7 +433,55 @@ export async function stopTracking() {
   }
   await AsyncStorage.removeItem(PROFILE_KEY);
   await AsyncStorage.removeItem(OPTIONS_VERSION_KEY).catch(() => {});
+  await AsyncStorage.removeItem(NEED_CHECK_KEY).catch(() => {});
+  recentSpeeds = [];
   await clearLastFix();
+}
+
+/**
+ * Para el seguimiento SOLO si no queda otro servicio mío que lo necesite.
+ * Desde que los programados no bloquean, el conductor puede tener varios
+ * aceptados: al terminar o cancelar uno, el GPS no debe apagarse si hay otro
+ * en marcha o a menos de 60 min (lib/activeJobs.js). Si la consulta falla, se
+ * para (lo seguro para la batería); la pantalla del otro servicio lo vuelve a
+ * arrancar al abrirla.
+ */
+export async function stopTrackingIfIdle(userId) {
+  if ((await hasActiveJob(userId)) === true) return false;
+  await stopTracking();
+  return true;
+}
+
+/** ¿Tengo algún servicio que necesite el GPS? true / false / null (no se sabe). */
+async function hasActiveJob(userId) {
+  if (!userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from("transport_requests")
+      .select("id, status, scheduled_at, agreed_start_at, agreed_start_status")
+      .eq("driver_id", userId)
+      .in("status", ACTIVE_STATUSES)
+      .limit(20);
+    if (error) return null;
+    return (data || []).some(job => isActiveJob(job));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Red de seguridad de batería: la tarea mira cada 5 min si sigue haciendo
+ * falta. Si el servicio se cerró sin pasar por la pantalla del conductor
+ * (cancelación del cliente o reasignación del admin con la app cerrada), se
+ * para sola. Solo se para con una respuesta clara: sin red (túnel) sigue.
+ */
+async function checkStillNeeded() {
+  const lastCheck = Number(await AsyncStorage.getItem(NEED_CHECK_KEY).catch(() => null)) || 0;
+  if (lastCheck <= Date.now() && Date.now() - lastCheck < NEED_CHECK_MS) return;
+  await AsyncStorage.setItem(NEED_CHECK_KEY, String(Date.now())).catch(() => {});
+  const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
+  const userId = data?.session?.user?.id;
+  if ((await hasActiveJob(userId)) === false) await stopTracking();
 }
 
 export async function isTracking() {

@@ -209,7 +209,19 @@ type Row = [string, string];
  * Asunto y cuerpo (texto y HTML) de cada fase. Función pura: no lee nada ni
  * envía nada, así que se puede probar con un pedido inventado.
  */
-function buildPhaseEmail(phase: Phase, order: PhaseOrder, now = new Date()) {
+/**
+ * Datos del TITULAR de ClicyVoy (ajuste `issuer`, migración 0038): «Nombre ·
+ * NIF X · Dirección». Vacío o sin ajuste = cadena vacía (correo como siempre).
+ */
+function issuerLine(value: unknown): string {
+  const o = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const name = String(o.name ?? "").trim();
+  const nif = String(o.tax_id ?? "").trim();
+  const address = String(o.address ?? "").trim();
+  return [name, nif ? `NIF ${nif}` : "", address].filter(Boolean).join(" · ");
+}
+
+function buildPhaseEmail(phase: Phase, order: PhaseOrder, now = new Date(), titular = "") {
   const ref = String(order.id).slice(0, 8).toUpperCase();
   const link = `${SITE_URL}/order/${order.id}`;
   const hola = `Hola ${firstName(order.client_name, "").trim()}`.trim() + ",";
@@ -299,6 +311,7 @@ function buildPhaseEmail(phase: Phase, order: PhaseOrder, now = new Date()) {
         "La factura la emite el transportista autónomo que hizo el servicio: descárgala desde la app o pídenosla en " +
         `${CONTACT_EMAIL} indicando la referencia ${ref}.`,
         "En tu pedido puedes ver la prueba de entrega y valorar al conductor.",
+        ...(titular ? [`ClicyVoy es un servicio de ${titular}.`] : []),
       ];
       break;
     }
@@ -493,7 +506,14 @@ Deno.serve(async (req: Request) => {
     // Si el envío falla, la fila se queda SIN sent_at: el job retry-phase-emails
     // (0032) lo vuelve a pedir pasados 5 minutos, hasta 3 intentos en total.
     try {
-      const { subject, text, html } = buildPhaseEmail(phase, order);
+      // Datos del titular solo en el justificante de «entregado» (0038). Con la
+      // clave de servicio no pasa por la RLS; si falla, el correo sale sin ellos.
+      let titular = "";
+      if (phase === "phase_delivered") {
+        const { data: issuerRow } = await admin.from("app_settings").select("value").eq("key", "issuer").maybeSingle();
+        titular = issuerLine(issuerRow?.value);
+      }
+      const { subject, text, html } = buildPhaseEmail(phase, order, new Date(), titular);
       const r = await sendOne(apiKey, to, subject, text, html);
       if (!r.ok) return done(`fallo de entrega: ${r.message || "desconocido"}`);
       await admin.from("order_phase_emails").update({ sent_at: new Date().toISOString() })
