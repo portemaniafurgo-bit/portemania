@@ -67,7 +67,22 @@ async function isServiceRoleCall(req: Request) {
   const [a, b] = await Promise.all([sha256(given), sha256(key)]);
   let diff = given ? 0 : 1;
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
+  if (diff === 0) return true;
+  // La clave del vault puede ser OTRA clave de servicio válida del mismo
+  // proyecto (p. ej. la JWT antigua cuando la función recibe una reemitida):
+  // comparar por igualdad dejaba fuera al propio servidor (401 en producción,
+  // 7-dic-2026). Se comprueba entonces con Auth, que valida la firma: solo una
+  // clave de servicio auténtica puede listar usuarios de administración.
+  if (!given) return false;
+  try {
+    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/admin/users?page=1&per_page=1`, {
+      headers: { apikey: given, Authorization: `Bearer ${given}` },
+    });
+    await res.body?.cancel();
+    return res.status === 200;
+  } catch {
+    return false;
+  }
 }
 
 /** Tokens de los usuarios indicados. Sin service role no se leerían: la RLS de
