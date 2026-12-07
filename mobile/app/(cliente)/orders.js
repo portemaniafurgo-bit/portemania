@@ -7,6 +7,7 @@ import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../lib/auth";
 import { serviceOf } from "../../lib/services";
 import { countUnread } from "../../lib/unread";
+import { useBadges } from "../../lib/badges";
 import { euro } from "../../lib/money";
 import { format, isToday, isYesterday } from "date-fns";
 import { es } from "date-fns/locale";
@@ -61,6 +62,9 @@ export default function MisPedidos() {
     ["active", "delivered", "cancelled"].includes(filterParam) ? filterParam : "active",
   );
   const [unread, setUnread] = useState({});
+  // Novedades por pedido (contraoferta, cancelación del conductor, fecha
+  // propuesta) y versión del chat: vienen del canal único de lib/badges.js.
+  const { newsIds, version } = useBadges();
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -117,6 +121,11 @@ export default function MisPedidos() {
   useEffect(() => {
     if (user) load();
   }, [user, load]);
+
+  // Mensaje nuevo en algún pedido: recontar los no leídos de la lista.
+  useEffect(() => {
+    if (user && version) load();
+  }, [version]); // solo con el cambio de versión: la carga inicial ya la hace el efecto de arriba
 
   // La pestaña ya está montada cuando se entra desde «Mis recibos», así que el
   // estado inicial no basta: hay que obedecer al parámetro cuando cambia.
@@ -184,6 +193,11 @@ export default function MisPedidos() {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, flex: 1 }}>
                     <ServiceIcon serviceKey={service?.key} size={34} />
                     <Title>{service?.label || "Servicio"}</Title>
+                    {newsIds.includes(order.id) ? (
+                      <View style={styles.newsDot}>
+                        <Text style={styles.newsText}>Novedad</Text>
+                      </View>
+                    ) : null}
                     {unread[order.id] ? (
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
                         <Ionicons name="chatbubble-ellipses" size={15} color={colors.primary} />
@@ -248,5 +262,7 @@ const styles = StyleSheet.create({
   filterActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   filterText: { fontSize: 13, fontFamily: "DMSans_500Medium", color: colors.mutedForeground },
   unread: { fontSize: 13, fontFamily: "DMSans_700Bold", color: colors.primary },
+  newsDot: { backgroundColor: colors.destructive, borderRadius: radius.full, paddingHorizontal: 7, paddingVertical: 2 },
+  newsText: { fontSize: 10.5, fontFamily: "DMSans_700Bold", color: "#FFFFFF" },
   proofTag: { fontSize: 11.5, fontFamily: "DMSans_500Medium", color: colors.success },
 });

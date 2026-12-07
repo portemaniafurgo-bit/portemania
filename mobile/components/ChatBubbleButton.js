@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../lib/auth";
 import { countUnread } from "../lib/unread";
+import { useBadges } from "../lib/badges";
 import { useTyping } from "../lib/typing";
 import { colors, radius, spacing } from "../theme";
 
@@ -20,8 +21,11 @@ export default function ChatBubbleButton({ orderId, partnerName, bottom = 24 }) 
   const { user } = useAuth();
   const [unread, setUnread] = useState(0);
   const { partnerTyping } = useTyping(orderId, { user });
+  // Cambia con cada mensaje nuevo (canal único de lib/badges.js): el número
+  // sube en vivo, sin tener que salir y volver a la pantalla.
+  const { version } = useBadges();
 
-  // Al volver del chat, los no leídos vuelven a cero.
+  // Al volver del chat, los no leídos vuelven a cero; con un mensaje nuevo, suben.
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -33,7 +37,7 @@ export default function ChatBubbleButton({ orderId, partnerName, bottom = 24 }) 
       return () => {
         active = false;
       };
-    }, [orderId, user?.id]),
+    }, [orderId, user?.id, version]),
   );
 
   if (!orderId) return null;

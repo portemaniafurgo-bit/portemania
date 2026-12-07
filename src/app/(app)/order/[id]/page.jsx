@@ -35,6 +35,7 @@ import { useState, useEffect, useRef } from "react";
 import DriverTrackingMap from "@/components/common/DriverTrackingMap";
 import AppBanner from "@/components/common/AppBanner";
 import DeliveryProofCard from "@/components/order/DeliveryProofCard";
+import PickupAuthorizationCard from "@/components/order/PickupAuthorizationCard";
 import OrderExtras, { InvoiceNote } from "@/components/order/OrderExtras";
 import { fetchRouteEta, geocodeAlbacete, distanceKm } from "@/lib/eta";
 import { serviceOf } from "@/lib/services";
@@ -793,6 +794,15 @@ export default function OrderDetail() {
       )}
 
       {/* Chat — moved to bottom, rendered after driver section */}
+
+      {/* Compra en tienda: autorización para recoger en nombre del cliente (0034) */}
+      {isOwner && (
+        <PickupAuthorizationCard
+          order={order}
+          mode="client"
+          onChange={(patch) => setOrder((prev) => ({ ...prev, ...patch }))}
+        />
+      )}
 
       {/* Compartir el seguimiento con quien espera la carga */}
       {isOwner && <OrderExtras order={order} />}

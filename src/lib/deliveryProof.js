@@ -30,3 +30,35 @@ export async function resolveProofUrl(value) {
   if (error) return null;
   return data?.signedUrl || null;
 }
+
+/**
+ * Compra en tienda (0034): el CLIENTE sube el ticket o la autorización para
+ * que el conductor recoja en su nombre. Mismo bucket privado, en la carpeta
+ * `<pedido>/autorizacion/` (la única donde la política deja subir al dueño).
+ * Imagen o PDF. Devuelve la referencia `delivery-proofs://…`.
+ */
+export const PICKUP_AUTH_MAX = 5;
+const PICKUP_AUTH_TYPES = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  // Sin HEIC: el navegador del conductor no lo enseña (miniatura rota).
+  "application/pdf": "pdf",
+};
+
+export async function uploadPickupAuthorization(requestId, file) {
+  const ext = PICKUP_AUTH_TYPES[file?.type];
+  if (!ext) throw new Error("Sube una foto (JPG, PNG) o un PDF.");
+  if (file.size > 10 * 1024 * 1024) throw new Error("El archivo pesa demasiado (máximo 10 MB).");
+  const path = `${requestId}/autorizacion/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const { error } = await supabase.storage
+    .from("delivery-proofs")
+    .upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type });
+  if (error) throw error;
+  return PREFIX + path;
+}
+
+/** ¿La referencia es un PDF? (se abre como enlace, no como imagen). */
+export function isPdfRef(value) {
+  return /\.pdf$/i.test(String(value || ""));
+}

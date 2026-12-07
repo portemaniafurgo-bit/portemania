@@ -26,6 +26,7 @@ import { uploadProofPhoto, uploadSignature } from "../../../lib/deliveryProof";
 import { countUnread } from "../../../lib/unread";
 import { takePhoto } from "../../../lib/photos";
 import SignaturePad from "../../../components/SignaturePad";
+import PickupAuthorization from "../../../components/PickupAuthorization";
 import DateTimeSheet from "../../../components/DateTimeSheet";
 import { Body, Button, Caption, Card, ErrorText, Field, Loading, Title } from "../../../components/ui";
 import { useBottomPadding } from "../../../lib/layout";
@@ -976,6 +977,12 @@ export default function TrabajoActivo() {
             </View>
           );
         })()}
+
+        {/* Compra en tienda: autorización del cliente para recoger en su nombre
+            (0034). Solo el conductor asignado, con el trabajo en curso. */}
+        {!finished && order.driver_id === user?.id ? (
+          <PickupAuthorization order={order} mode="driver" />
+        ) : null}
 
         {/* TODO lo que el cliente rellenó: es lo que el conductor necesita para
             saber si le cabe, si hay que subir y qué se lleva. */}

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { canSeePartnerProgram, useIsPartner, useProgramSettings } from "@/lib/partners";
+import { useClientOrderNews } from "@/lib/orderNews";
 
 const clientNav = [
   { label: "Inicio", icon: Home, path: "/dashboard" },
@@ -85,6 +86,9 @@ export default function AppLayout({ children }) {
       ? staffNav
       : clientNav
     : clientNav;
+  // Pedidos con novedad sin ver (contraoferta, cancelación del conductor,
+  // fecha propuesta): número junto a «Mis pedidos». Solo en el menú de cliente.
+  const orderNews = useClientOrderNews(user?.id, pathname, roleNav === clientNav);
   const navItems = roleNav.filter(
     (item) => (!item.partners || programInstalled) && (!item.partnerEntry || showPartnerEntry),
   );
@@ -131,7 +135,15 @@ export default function AppLayout({ children }) {
                 )}
               >
                 <item.icon className="w-4.5 h-4.5" />
-                {item.label}
+                <span className="flex-1">{item.label}</span>
+                {item.path === "/my-orders" && orderNews > 0 && (
+                  <span
+                    className="min-w-5 h-5 px-1.5 rounded-full bg-destructive text-white text-xs font-bold flex items-center justify-center"
+                    aria-label={`${orderNews} pedidos con novedades`}
+                  >
+                    {orderNews > 9 ? "9+" : orderNews}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -167,8 +179,11 @@ export default function AppLayout({ children }) {
       <main className="flex-1 min-w-0">
         {/* Mobile header */}
         <div className="lg:hidden sticky top-0 z-30 bg-card/80 backdrop-blur-lg border-b border-border px-4 py-3 flex items-center gap-3">
-          <button onClick={() => setSidebarOpen(true)}>
+          <button onClick={() => setSidebarOpen(true)} className="relative" aria-label="Abrir menú">
             <Menu className="w-5 h-5 text-foreground" />
+            {orderNews > 0 && (
+              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-destructive" />
+            )}
           </button>
           <Logo size="small" />
         </div>

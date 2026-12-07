@@ -1,12 +1,26 @@
-import { Tabs } from "expo-router";
+import { Tabs, usePathname } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "../../theme";
+import { useAuth } from "../../lib/auth";
+import { BadgesProvider, badgeLabel, useBadges } from "../../lib/badges";
 
 /**
  * Experiencia de CLIENTE: pedir, seguir sus pedidos y su cuenta.
  * (El admin que entre en la app cae aquí: administrar sigue siendo web.)
  */
 export default function ClienteLayout() {
+  const { user } = useAuth();
+  const pathname = usePathname();
+  // Un solo canal de avisos para todas las pestañas (lib/badges.js).
+  return (
+    <BadgesProvider role="client" userId={user?.id} pathname={pathname}>
+      <ClienteTabs />
+    </BadgesProvider>
+  );
+}
+
+function ClienteTabs() {
+  const { count } = useBadges();
   return (
     <Tabs
       screenOptions={{
@@ -33,6 +47,8 @@ export default function ClienteLayout() {
       <Tabs.Screen
         name="orders"
         options={{
+          tabBarBadge: badgeLabel(count),
+          tabBarBadgeStyle: { backgroundColor: colors.destructive, fontFamily: "DMSans_700Bold", fontSize: 11 },
           title: "Mis pedidos",
           tabBarIcon: ({ color, focused }) => (
             <Ionicons name={focused ? "cube" : "cube-outline"} size={24} color={color} />

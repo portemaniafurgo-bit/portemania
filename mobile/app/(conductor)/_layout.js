@@ -1,12 +1,26 @@
-import { Tabs } from "expo-router";
+import { Tabs, usePathname } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "../../theme";
+import { useAuth } from "../../lib/auth";
+import { BadgesProvider, badgeLabel, useBadges } from "../../lib/badges";
 
 /**
  * Experiencia de CONDUCTOR. Misma app que la del cliente: el rol de la cuenta
  * decide qué pestañas se ven (decisión de producto §1 — una sola app, como Uber).
  */
 export default function ConductorLayout() {
+  const { user } = useAuth();
+  const pathname = usePathname();
+  // Un solo canal de avisos para todas las pestañas (lib/badges.js).
+  return (
+    <BadgesProvider role="driver" userId={user?.id} pathname={pathname}>
+      <ConductorTabs />
+    </BadgesProvider>
+  );
+}
+
+function ConductorTabs() {
+  const { count } = useBadges();
   return (
     <Tabs
       screenOptions={{
@@ -23,6 +37,8 @@ export default function ConductorLayout() {
       <Tabs.Screen
         name="ofertas"
         options={{
+          tabBarBadge: badgeLabel(count),
+          tabBarBadgeStyle: { backgroundColor: colors.destructive, fontFamily: "DMSans_700Bold", fontSize: 11 },
           title: "Ofertas",
           tabBarIcon: ({ color, focused }) => (
             <Ionicons name={focused ? "flash" : "flash-outline"} size={24} color={color} />

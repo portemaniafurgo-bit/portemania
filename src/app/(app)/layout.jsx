@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/AuthContext";
 import AppLayout from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
+import { loginHrefWithNext } from "@/lib/postLogin";
 
 /**
  * Layout de las áreas autenticadas (cliente/conductor/admin).
@@ -16,7 +17,9 @@ export default function ProtectedLayout({ children }) {
 
   useEffect(() => {
     if (!isLoadingAuth && !isAuthenticated) {
-      router.replace("/login-clientes");
+      // Con la vuelta apuntada: quien abre «Ver tu pedido» desde un correo sin
+      // sesión vuelve a ese pedido tras entrar (antes caía en el panel).
+      router.replace(loginHrefWithNext(window.location.pathname + window.location.search));
     }
   }, [isLoadingAuth, isAuthenticated, router]);
 

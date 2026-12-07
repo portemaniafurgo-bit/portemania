@@ -7,10 +7,13 @@
 //     sesión (candidatura de conductor), la protección es una LISTA BLANCA de
 //     destinatarios: solo emails de administración y conductores verificados.
 //  3) mode:"phase_*" — correo al CLIENTE en cada fase del servicio (migración
-//     0032, lo pide el trigger zz_notify_phase_email). Mismo principio que el
-//     modo 1: el llamante solo manda el modo y el id del pedido; destinatario
-//     (el correo de la cuenta dueña del pedido) y texto salen del servidor, y
-//     solo se envía si el estado REAL del pedido corresponde a esa fase.
+//     0032, lo pide el trigger zz_notify_phase_email vía notify_email). SOLO
+//     servidor: exige «Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>»
+//     (401 si no). El llamante solo manda el modo y el id del pedido;
+//     destinatario (el correo de la CUENTA dueña del pedido en Auth) y texto
+//     salen del servidor, y solo se envía si el estado REAL del pedido
+//     corresponde a esa fase. Tras la cabecera, la respuesta es siempre la
+//     misma: no revela si el pedido existe ni en qué estado está.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const ADMIN_RECIPIENTS = [
@@ -69,6 +72,7 @@ const PHASES = [
   "phase_picked_up",
   "phase_delivered",
   "phase_driver_cancelled",
+  "phase_date_proposed",
 ] as const;
 type Phase = typeof PHASES[number];
 
@@ -151,12 +155,15 @@ function euros(v: unknown) {
 
 /**
  * Fecha a enseñar en un servicio programado: la que el cliente CONFIRMÓ al
- * conductor si existe; si no, la que pidió al hacer el pedido (si es futura).
+ * conductor si existe («Fecha acordada»); si no, la que pidió al hacer el
+ * pedido, si es futura («Fecha solicitada»: nadie la ha confirmado todavía).
  */
-function agreedWhen(order: PhaseOrder, now: Date) {
-  if (order.agreed_start_status === "confirmed" && order.agreed_start_at) return order.agreed_start_at;
+function agreedWhen(order: PhaseOrder, now: Date): { iso: string; label: string } | null {
+  if (order.agreed_start_status === "confirmed" && order.agreed_start_at) {
+    return { iso: order.agreed_start_at, label: "Fecha acordada" };
+  }
   if (order.scheduled_at && new Date(order.scheduled_at).getTime() > now.getTime() - 60 * 60 * 1000) {
-    return order.scheduled_at;
+    return { iso: order.scheduled_at, label: "Fecha solicitada" };
   }
   return null;
 }
@@ -169,18 +176,29 @@ function agreedWhen(order: PhaseOrder, now: Date) {
  */
 function phaseRound(phase: Phase, order: PhaseOrder): string | null {
   const assignment = `${order.driver_id || ""}|${order.accepted_at || ""}`;
+  // «En camino» y «recogido» aceptan también los estados POSTERIORES (con
+  // fases rápidas la llamada llega cuando el conductor ya ha avanzado). Que no
+  // salga una fase anterior después de una posterior (ni tras «entregado») lo
+  // garantiza claim_phase_email (0032). «Asignado» sigue sin salir con el
+  // pedido ya entregado: el justificante ya dice quién lo hizo.
   switch (phase) {
     case "phase_accepted":
       return order.driver_id && ["accepted", "in_transit", "picked_up"].includes(order.status) ? assignment : null;
     case "phase_in_transit":
-      return order.status === "in_transit" ? assignment : null;
+      return order.driver_id && ["in_transit", "picked_up", "delivered"].includes(order.status) ? assignment : null;
     case "phase_picked_up":
-      return order.status === "picked_up" ? assignment : null;
+      return order.driver_id && ["picked_up", "delivered"].includes(order.status) ? assignment : null;
     case "phase_delivered":
       return order.status === "delivered" ? "" : null;
     case "phase_driver_cancelled":
       return order.driver_cancel_at && !order.driver_id && ["pending", "scheduled"].includes(order.status)
         ? String(order.driver_cancel_at)
+        : null;
+    case "phase_date_proposed":
+      // Una propuesta = un correo: la ronda es conductor + fecha propuesta.
+      return order.driver_id && order.status === "accepted" && order.agreed_start_status === "proposed" &&
+          order.agreed_start_at
+        ? `${order.driver_id}|${order.agreed_start_at}`
         : null;
   }
 }
@@ -211,7 +229,7 @@ function buildPhaseEmail(phase: Phase, order: PhaseOrder, now = new Date()) {
       rows = [
         ["Recogida", order.origin_address || "—"],
         ["Entrega", order.destination_address || "—"],
-        ...(when ? [["Fecha acordada", `${spanishWhen(when)} (hora aproximada)`] as Row] : []),
+        ...(when ? [[when.label, `${spanishWhen(when.iso)} (hora aproximada)`] as Row] : []),
       ];
       outro = when
         ? [
@@ -219,6 +237,21 @@ function buildPhaseEmail(phase: Phase, order: PhaseOrder, now = new Date()) {
           "Te escribiremos cuando salga hacia la recogida.",
         ]
         : ["Te escribiremos cuando salga hacia la recogida."];
+      break;
+
+    case "phase_date_proposed":
+      subject = `Tu conductor propone otra fecha · ${ref}`;
+      intro = [
+        `Tu conductor propone esta fecha: ${
+          order.agreed_start_at ? spanishWhen(order.agreed_start_at) : "—"
+        } (hora aproximada).`,
+        "Entra en tu pedido para aceptarla o rechazarla.",
+      ];
+      rows = [
+        ["Conductor", driver],
+        ["Recogida", order.origin_address || "—"],
+        ["Entrega", order.destination_address || "—"],
+      ];
       break;
 
     case "phase_in_transit":
@@ -329,15 +362,39 @@ function buildPhaseEmail(phase: Phase, order: PhaseOrder, now = new Date()) {
   return { subject, text, html };
 }
 
-/** Correo de la cuenta dueña del pedido (los pedidos exigen cuenta desde la 0025). */
+/**
+ * Correo de la CUENTA dueña del pedido, leído de Auth (los pedidos exigen
+ * cuenta desde la 0025). Ni profiles.email (lo edita el propio usuario) ni
+ * created_by (texto que se puede falsear al insertar): sin cuenta real con
+ * correo, no se envía.
+ */
 async function clientEmailOf(admin: ReturnType<typeof serviceClient>, order: PhaseOrder) {
-  if (order.created_by_id) {
-    const { data } = await admin.from("profiles").select("email").eq("id", order.created_by_id).maybeSingle();
-    if (data?.email && String(data.email).includes("@")) return String(data.email).trim().toLowerCase();
-  }
-  // created_by guarda el email del JWT al crear (set_created_by, 0001).
-  if (order.created_by && order.created_by.includes("@")) return order.created_by.trim().toLowerCase();
-  return null;
+  if (!order.created_by_id) return null;
+  const { data, error } = await admin.auth.admin.getUserById(order.created_by_id);
+  if (error) return null;
+  const email = String(data?.user?.email || "").trim().toLowerCase();
+  return email.includes("@") ? email : null;
+}
+
+/** SHA-256 de un texto, en bytes. */
+async function sha256(s: string) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+}
+
+/**
+ * ¿La llamada trae la clave service role? Comparación en tiempo constante: se
+ * comparan los SHA-256 (siempre 32 bytes) con un XOR acumulado, sin salir en
+ * el primer byte distinto.
+ */
+async function isServiceRoleCall(req: Request) {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!key) return false;
+  const m = /^Bearer\s+(.+)$/i.exec((req.headers.get("Authorization") || "").trim());
+  const given = m ? m[1].trim() : "";
+  const [a, b] = await Promise.all([sha256(given), sha256(key)]);
+  let diff = given ? 0 : 1;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
 }
 
 Deno.serve(async (req: Request) => {
@@ -394,60 +451,56 @@ Deno.serve(async (req: Request) => {
 
   // ---------- Modo 3: fase del servicio → cliente (trigger de la 0032) ----------
   if (PHASES.includes(body.mode as Phase)) {
+    // Solo el servidor (notify_email manda la clave service role). Se mira
+    // ANTES de leer nada: desde fuera no se puede ni sondear si un pedido existe.
+    if (!(await isServiceRoleCall(req))) return json({ error: "No autorizado" }, 401);
     const phase = body.mode as Phase;
-    if (!body.order_id) return json({ error: "order_id requerido" }, 400);
+    // A partir de aquí la respuesta es SIEMPRE la misma; el motivo, al log.
+    const done = (reason: string) => {
+      if (reason !== "sent") console.info("send-email phase:", phase, body.order_id, reason);
+      return json({ ok: true });
+    };
+    if (!body.order_id) return done("sin order_id");
     const admin = serviceClient();
     const { data: found, error: findError } = await admin
       .from("transport_requests")
       .select(PHASE_ORDER_FIELDS)
       .eq("id", body.order_id)
       .maybeSingle();
-    if (findError) {
-      // Un fallo de permisos o de columnas no debe confundirse con «no existe».
-      console.warn("send-email phase: no se pudo leer el pedido", phase, findError.message);
-      return json({ error: "No se pudo leer el pedido" }, 500);
-    }
-    if (!found) return json({ error: "Pedido no encontrado" }, 404);
+    if (findError) return done(`no se pudo leer el pedido: ${findError.message}`);
+    if (!found) return done("pedido no encontrado");
     const order = found as unknown as PhaseOrder;
 
     // El estado REAL manda: si el pedido ya no está en esa fase, no se envía.
     const round = phaseRound(phase, order);
-    if (round === null) return json({ sent: 0, skipped: `el pedido no está en ${phase}` });
+    if (round === null) return done("el pedido no está en esa fase");
 
     const to = await clientEmailOf(admin, order);
-    if (!to) return json({ sent: 0, skipped: "el pedido no tiene correo de cliente" });
+    if (!to) return done("la cuenta del pedido no tiene correo");
 
-    // UN correo por fase y ronda: se «reclama» con un INSERT sobre la clave
-    // primaria. Si ya existe (otro envío lo hizo o lo está haciendo), se calla.
-    // Si la tabla no existe (0032 sin aplicar) tampoco se envía: sin registro
-    // no hay forma de no repetir.
-    const claimKey = { request_id: order.id, phase, round };
-    const { error: claimError } = await admin.from("order_phase_emails").insert(claimKey);
-    if (claimError) {
-      if (claimError.code === "23505") return json({ sent: 0, skipped: "correo de esta fase ya enviado" });
-      console.warn("send-email phase: no se pudo reclamar", phase, claimError.message);
-      return json({ sent: 0, skipped: "sin registro de envíos" });
-    }
+    // UN correo por fase y ronda, y nunca una fase anterior después de una
+    // posterior: lo decide claim_phase_email (0032) de forma atómica. Si la
+    // función no existe (0032 sin aplicar) tampoco se envía: sin registro no
+    // hay forma de no repetir.
+    const { data: claim, error: claimError } = await admin.rpc("claim_phase_email", {
+      p_request_id: order.id,
+      p_phase: phase,
+      p_round: round,
+    });
+    if (claimError) return done(`sin registro de envíos: ${claimError.message}`);
+    if (claim !== "claimed") return done(String(claim));
 
-    // Si el envío falla después de reclamar, se libera la fila para que un
-    // reintento pueda mandarlo: si no, la fase se quedaría sin correo.
-    const release = () =>
-      admin.from("order_phase_emails").delete()
-        .eq("request_id", order.id).eq("phase", phase).eq("round", round);
+    // Si el envío falla, la fila se queda SIN sent_at: el job retry-phase-emails
+    // (0032) lo vuelve a pedir pasados 5 minutos, hasta 3 intentos en total.
     try {
       const { subject, text, html } = buildPhaseEmail(phase, order);
       const r = await sendOne(apiKey, to, subject, text, html);
-      if (!r.ok) {
-        await release();
-        console.warn("send-email phase fallo de entrega:", phase, r.message);
-        return json({ sent: 0, error: r.message || "Fallo al enviar" });
-      }
+      if (!r.ok) return done(`fallo de entrega: ${r.message || "desconocido"}`);
       await admin.from("order_phase_emails").update({ sent_at: new Date().toISOString() })
         .eq("request_id", order.id).eq("phase", phase).eq("round", round);
-      return json({ sent: 1, id: r.id });
+      return done("sent");
     } catch (err) {
-      await release();
-      throw err;
+      return done(`error: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

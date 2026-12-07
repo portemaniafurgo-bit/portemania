@@ -15,6 +15,7 @@ import DriverPay from "@/components/driver/DriverPay";
 import ServiceExtras from "@/components/common/ServiceExtras";
 import SignaturePad from "@/components/driver/SignaturePad";
 import { uploadSignature } from "@/lib/deliveryProof";
+import PickupAuthorizationCard from "@/components/order/PickupAuthorizationCard";
 import { ArrowLeft, Send, MapPin, Truck, CheckCircle, Package, MessageCircle, Loader2, XCircle, Navigation } from "lucide-react";
 import PhotoLightbox from "@/components/common/PhotoLightbox";
 import DriverTrackingMap from "@/components/common/DriverTrackingMap";
@@ -524,6 +525,10 @@ export default function ActiveJob() {
           )}
         </div>
       )}
+
+      {/* Compra en tienda: autorización del cliente para recoger en su nombre
+          (0034). Solo el conductor asignado, con el trabajo en curso. */}
+      {!isFinished && job.driver_id === user?.id && <PickupAuthorizationCard order={job} mode="driver" />}
 
       {/* Ayuda solicitada por el cliente (aceptada al tomar el trabajo) */}
       {job.needs_help && (

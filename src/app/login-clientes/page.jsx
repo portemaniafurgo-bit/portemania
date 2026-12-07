@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { LogIn, Mail, Lock, Loader2, Eye, EyeOff } from "lucide-react";
 import AuthLayout from "@/components/AuthLayout";
 import GoogleIcon from "@/components/GoogleIcon";
-import { destinoTrasLogin } from "@/lib/postLogin";
+import { destinoTrasLogin, nextFromLocation } from "@/lib/postLogin";
 import { buildRequestHref, hasRequestDraft } from "@/lib/requestIntent";
 
 export default function LoginClientes() {
@@ -37,9 +37,10 @@ export default function LoginClientes() {
 
   const handleGoogle = () => {
     const searchParams = new URLSearchParams(window.location.search);
-    const redirectUrl = hasRequestDraft(searchParams)
+    // La vuelta pedida (?next=, ya validada como ruta interna) manda.
+    const redirectUrl = nextFromLocation() || (hasRequestDraft(searchParams)
       ? buildRequestHref("/new-request", searchParams)
-      : "/dashboard";
+      : "/dashboard");
     base44.auth.loginWithProvider("google", redirectUrl);
   };
 

@@ -31,6 +31,7 @@ import { useDialog } from "../../../components/Dialog";
 import PayButton from "../../../components/PayButton";
 import TipCard from "../../../components/TipCard";
 import DeliveryProof from "../../../components/DeliveryProof";
+import PickupAuthorization from "../../../components/PickupAuthorization";
 import ChatBubbleButton from "../../../components/ChatBubbleButton";
 import { downloadReceipt, shareReceipt } from "../../../lib/receipt";
 import { useBottomPadding } from "../../../lib/layout";
@@ -892,6 +893,11 @@ export default function OrderDetail() {
             <Text style={styles.price}>{euro(Number(order.final_price ?? order.estimated_price), 2)}</Text>
           ) : null}
         </Card>
+
+        {/* Compra en tienda: autorización para recoger en nombre del cliente (0034) */}
+        {order.created_by_id === user?.id ? (
+          <PickupAuthorization order={order} mode="client" onChange={patchOrder} />
+        ) : null}
 
         {/* Cancelar: hasta que la carga esté recogida. Con conductor ya en
             marcha cuesta, y el aviso lo dice antes de aceptar. */}
