@@ -201,8 +201,14 @@ export default function OrderDetail() {
   const upcoming = isUpcomingJob(order, nowTick);
   useEffect(() => {
     if (!upcoming) return;
+    // Reloj al día nada más pasar a «programado»: una página abierta desde
+    // hace rato tardaba hasta un minuto en enseñar el mapa.
+    const first = setTimeout(() => setNowTick(Date.now()), 0);
     const t = setInterval(() => setNowTick(Date.now()), 60_000);
-    return () => clearInterval(t);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
   }, [upcoming]);
   const liveTracking = isActiveJob(order, nowTick);
   // Lo que se pinta: nunca una posición guardada de antes si ya no toca.
