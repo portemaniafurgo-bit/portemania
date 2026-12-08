@@ -67,6 +67,11 @@ export default function Footer() {
           <h2 className="font-semibold mb-4 text-white">Legal</h2>
           <ul className="space-y-2 text-sm">
             <li>
+              <Link href="/aviso-legal" className="hover:text-white transition-colors">
+                Aviso legal
+              </Link>
+            </li>
+            <li>
               <Link href="/privacidad" className="hover:text-white transition-colors">
                 Política de privacidad
               </Link>
