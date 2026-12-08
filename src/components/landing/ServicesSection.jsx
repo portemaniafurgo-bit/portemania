@@ -26,43 +26,61 @@ export default function ServicesSection() {
     router.push(buildRequestHref(path, { service }));
   };
 
+  // Textos de las tarjetas (web de Renato, dic-2026). El título y la entrada
+  // son propios de la home; `service.label` sigue siendo el del flujo.
   const cards = {
     mini_mudanza: {
+      title: "Mudanzas de habitación, piso pequeño o trastero",
+      text: "¿Te mudas de habitación o cambias de piso en Albacete? Reserva una furgoneta grande con conductor durante dos horas para trasladar tu colchón, tus muebles y tus cajas.",
       price: `${tariffs.mudanza_base}€`,
       unit: "2 h incluidas",
       bullets: [
         "Furgoneta grande con conductor",
-        "Añade paradas intermedias en la misma reserva",
-        "Ayuda del conductor opcional para cargar y descargar",
+        "Opción de añadir una parada en tu trastero durante la mudanza",
+        "Puedes añadir subida a pisos y ayuda del conductor para cargar y descargar",
       ],
+      cta: "Reservar mi mudanza",
+      more: "Ver pequeñas mudanzas en Albacete",
     },
     porte: {
+      title: "Portes de muebles y electrodomésticos",
+      text: "¿Has comprado un sofá de segunda mano o necesitas trasladar una lavadora entre dos locales? Reserva un porte entre dos direcciones de Albacete capital. Puedes añadir la subida a pisos al reservar.",
       price: `${tariffs.porte_base}€`,
       unit: "desde · precio cerrado",
       bullets: [
         "Ideal para muebles y electrodomésticos sueltos",
-        "Recogida y entrega a pie de calle",
+        "Recogida y entrega a pie de calle, con subida a pisos opcional",
         "Seguimiento del conductor en tiempo real",
       ],
+      cta: "Solicitar porte",
+      more: "Ver qué incluye el porte",
     },
     porte_tienda: {
+      title: "De la tienda a tu domicilio en Albacete",
+      text: "Recogemos tu compra en la tienda y la llevamos a casa. También puedes organizar el reparto desde tu comercio. El servicio incluye la subida al piso si hay ascensor.",
       price: `${tariffs.tienda_base}€`,
       unit: "por servicio",
       bullets: [
         "Hasta 3 productos por servicio",
-        "Entrega a pie de calle; se sube a domicilio solo si hay ascensor",
+        "Entrega con subida a domicilio si hay ascensor",
         "Firma del receptor en la entrega",
         "Pensado para tiendas que quieren automatizar sus repartos",
       ],
+      cta: "Solicitar recogida en tienda",
+      more: "Ver condiciones de recogida en tienda",
     },
     paquete: {
+      title: "Envío de paquetes en Albacete el mismo día",
+      text: "¿Necesitas enviar un paquete hoy? Lo recogemos y lo entregamos el mismo día en Albacete capital. Puedes enviar documentos, sobres y paquetes de hasta 30 kg, con firma en la entrega. También hacemos envíos de Albacete a Villarrobledo en 24 horas para paquetes de hasta 10 kg.",
       price: `${Number(tariffs.pkg_light).toFixed(2)}€`,
-      unit: "desde · hasta 30 kg",
+      unit: "desde · envíos locales",
       bullets: [
         "Entrega el mismo día en Albacete capital",
         `Villarrobledo en 24 h desde ${Number(tariffs.pkg_villarrobledo).toFixed(2)}€`,
         "Firma del receptor en la entrega",
       ],
+      cta: "Solicitar envío urgente",
+      more: "Ver tarifas de mensajería",
     },
   };
 
@@ -72,12 +90,14 @@ export default function ServicesSection() {
 
       <div className="max-w-7xl mx-auto px-6 relative z-10">
         <div className="max-w-2xl mb-12">
-          <h2 className="text-3xl md:text-4xl font-black tracking-tight text-gray-900 mb-3">
-            Nuestros servicios de transporte en Albacete
-          </h2>
+          {/* H1 de la home: es el primer encabezado del HTML (el hero no lleva
+              ninguno) y va en el servidor, fuera del Suspense del hero. */}
+          <h1 className="text-3xl md:text-4xl font-black tracking-tight text-gray-900 mb-3">
+            Transporte con furgoneta en Albacete
+          </h1>
           <p className="text-lg text-gray-500">
-            Elige el que encaja con lo que necesitas mover. Ves el precio antes de reservar y
-            reservas online en un par de minutos.
+            Portes, mini mudanzas y entregas para particulares y comercios. Elige qué necesitas
+            mover y consulta el precio antes de reservar.
           </p>
         </div>
 
@@ -107,13 +127,13 @@ export default function ServicesSection() {
                   <span className="material-symbols-outlined text-3xl">{service.icon}</span>
                 </div>
 
-                <h3
+                <h2
                   className={`text-2xl font-bold mb-2 ${featured ? "text-white" : "text-gray-900"}`}
                 >
-                  {service.landingTitle}
-                </h3>
+                  {card.title}
+                </h2>
                 <p className={`mb-6 ${featured ? "text-white/80" : "text-gray-500"}`}>
-                  {service.landingSubtitle}
+                  {card.text}
                 </p>
 
                 <div className="flex items-end gap-2 mb-6">
@@ -151,7 +171,7 @@ export default function ServicesSection() {
                         : "bg-[#7145d6] text-white hover:bg-[#5a35b0]"
                     }`}
                   >
-                    Solicitar {service.label.toLowerCase()}
+                    {card.cta}
                   </button>
                   <Link
                     href={serviceHref(service.key)}
@@ -159,7 +179,7 @@ export default function ServicesSection() {
                       featured ? "text-white/90" : "text-[#7145d6]"
                     }`}
                   >
-                    Más información
+                    {card.more}
                   </Link>
                 </div>
               </motion.article>

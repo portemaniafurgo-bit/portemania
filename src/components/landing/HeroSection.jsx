@@ -174,9 +174,10 @@ export default function HeroSection() {
 
         {/* Datos reales: el contador sale de get_public_drivers(), no es decorativo. */}
         <div className="absolute bottom-4 md:bottom-8 left-1/2 -translate-x-1/2 w-[95%] md:w-11/12 max-w-4xl bg-white/85 backdrop-blur-md rounded-2xl shadow-2xl p-3 md:p-6 z-[1000] border border-white/40">
-          <h2 className="font-semibold text-base md:text-xl text-gray-900 mb-2 md:mb-4">
+          {/* Rótulo del panel, no encabezado: el H1 de la home va justo después del hero. */}
+          <p className="font-semibold text-base md:text-xl text-gray-900 mb-2 md:mb-4">
             Conductores en Albacete
-          </h2>
+          </p>
           <div className="grid grid-cols-3 gap-2 md:gap-6">
             <HeroStat
               icon="person_pin_circle"

@@ -1,7 +1,9 @@
 import Link from "next/link";
 import LandingNavbar from "@/components/landing/LandingNavbar";
 import Footer from "@/components/landing/Footer";
-import { getServicePage } from "@/lib/serviceContent";
+import FaqSection, { faqJsonLd } from "@/components/landing/FaqSection";
+import BlogLinks from "@/components/landing/BlogLinks";
+import { getServicePage, resolve } from "@/lib/serviceContent";
 import { getTariffs } from "@/lib/tariffs.server";
 import { SITE_URL } from "@/lib/blog";
 
@@ -11,6 +13,9 @@ import { SITE_URL } from "@/lib/blog";
  * Componente de servidor con las tarifas vivas: el precio que indexa Google es
  * el mismo que verá el cliente al reservar, y cambiarlo en Ajustes se refleja
  * sin desplegar.
+ *
+ * Cada bloque (usos, precios, pasos, consejos, cierre, blog) solo se pinta si
+ * el contenido del servicio lo trae: ver `serviceContent.js`.
  */
 export default async function ServiceLanding({ serviceKey }) {
   const page = getServicePage(serviceKey);
@@ -19,7 +24,10 @@ export default async function ServiceLanding({ serviceKey }) {
   const { service, content } = page;
   const tariffs = await getTariffs();
   const priceRows = content.prices(tariffs);
+  const faq = content.faq(tariffs);
   const startHref = `/solicitar?service=${service.key}`;
+  const h1 = resolve(content.h1, tariffs);
+  const { uses, pricing, steps, tips, business, closing, blog } = content;
 
   return (
     <div className="min-h-screen bg-white">
@@ -37,11 +45,22 @@ export default async function ServiceLanding({ serviceKey }) {
           </nav>
 
           <h1 className="text-4xl md:text-5xl font-black tracking-tight leading-tight max-w-3xl">
-            {service.landingTitle}
+            {h1}
           </h1>
           <p className="text-lg md:text-xl text-white/85 mt-4 max-w-2xl font-light">
-            {service.landingSubtitle}
+            {content.lead}
           </p>
+
+          {content.highlights?.length > 0 && (
+            <ul className="flex flex-wrap gap-x-6 gap-y-2 mt-6 text-sm text-white/85">
+              {content.highlights.map((item) => (
+                <li key={item} className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-xl text-white/80">check_circle</span>
+                  {item}
+                </li>
+              ))}
+            </ul>
+          )}
 
           <div className="flex flex-wrap items-center gap-4 mt-8">
             <Link
@@ -55,36 +74,52 @@ export default async function ServiceLanding({ serviceKey }) {
               {priceRows[0].hint}
             </span>
           </div>
+          {content.headerNote && <p className="text-white/70 text-sm mt-4">{content.headerNote}</p>}
         </div>
       </header>
 
-      {/* Texto informativo */}
+      {/* Texto informativo y usos del servicio */}
       <section className="max-w-4xl mx-auto px-6 py-16">
-        <div className="space-y-5 text-gray-600 leading-relaxed text-lg">
-          {content.intro.map((paragraph) => (
-            <p key={paragraph.slice(0, 40)}>{paragraph}</p>
-          ))}
-        </div>
+        {content.intro?.length > 0 && (
+          <div className="space-y-5 text-gray-600 leading-relaxed text-lg mb-12">
+            {content.intro.map((paragraph) => (
+              <p key={paragraph.slice(0, 40)}>{paragraph}</p>
+            ))}
+          </div>
+        )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mt-12">
-          {content.features.map((feature) => (
-            <div key={feature.title} className="bg-gray-50 border border-gray-200 rounded-2xl p-6">
-              <span className="material-symbols-outlined text-[#7145d6] text-3xl">
-                {feature.icon}
-              </span>
-              <h2 className="text-lg font-bold text-gray-900 mt-3 mb-1">{feature.title}</h2>
-              <p className="text-gray-600 text-sm leading-relaxed">{feature.text}</p>
+        {uses && (
+          <>
+            <Eyebrow text={uses.eyebrow} />
+            <h2 className="text-2xl md:text-3xl font-black text-gray-900 mb-2">{uses.title}</h2>
+            {uses.text && <p className="text-gray-600 leading-relaxed text-lg">{uses.text}</p>}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mt-8">
+              {uses.items.map((feature) => (
+                <div key={feature.title} className="bg-gray-50 border border-gray-200 rounded-2xl p-6">
+                  <span className="material-symbols-outlined text-[#7145d6] text-3xl">
+                    {feature.icon}
+                  </span>
+                  <h3 className="text-lg font-bold text-gray-900 mt-3 mb-1">{feature.title}</h3>
+                  <p className="text-gray-600 text-sm leading-relaxed">{feature.text}</p>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </>
+        )}
       </section>
 
       {/* Precios */}
       <section className="bg-gray-50 border-y border-gray-200">
         <div className="max-w-4xl mx-auto px-6 py-16">
+          <Eyebrow text={pricing?.eyebrow} />
           <h2 className="text-2xl md:text-3xl font-black text-gray-900 mb-2">
-            Precios de {service.label.toLowerCase()}
+            {pricing?.title || `Precios de ${service.label.toLowerCase()}`}
           </h2>
+          {resolve(pricing?.text, tariffs)?.map((paragraph) => (
+            <p key={paragraph.slice(0, 40)} className="text-gray-600 leading-relaxed mb-4">
+              {paragraph}
+            </p>
+          ))}
           <p className="text-gray-500 mb-8">
             Precios finales con IVA incluido. Ves el desglose completo antes de confirmar la
             reserva.
@@ -104,6 +139,26 @@ export default async function ServiceLanding({ serviceKey }) {
             ))}
           </div>
 
+          {pricing?.groups?.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mt-8">
+              {pricing.groups.map((group) => {
+                const groupTitle = resolve(group.title, tariffs);
+                const groupText = resolve(group.text, tariffs);
+                return (
+                  <div key={groupTitle} className="bg-white border border-gray-200 rounded-2xl p-6">
+                    <h3 className="text-lg font-bold text-gray-900 mb-2">{groupTitle}</h3>
+                    {groupText && (
+                      <p className="text-gray-600 text-sm leading-relaxed mb-3">{groupText}</p>
+                    )}
+                    <CheckList items={group.items} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {pricing?.note && <Note note={pricing.note} className="mt-6" />}
+
           <Link
             href={startHref}
             className="inline-flex items-center gap-2 mt-8 bg-[#7145d6] text-white font-semibold px-7 py-3.5 rounded-full hover:bg-[#5a35b0] transition-colors"
@@ -114,26 +169,88 @@ export default async function ServiceLanding({ serviceKey }) {
         </div>
       </section>
 
+      {/* Uso profesional (paquetería) */}
+      {business && (
+        <section className="max-w-4xl mx-auto px-6 py-16">
+          <Eyebrow text={business.eyebrow} />
+          <h2 className="text-2xl md:text-3xl font-black text-gray-900 mb-4">{business.title}</h2>
+          <div className="space-y-5 text-gray-600 leading-relaxed text-lg">
+            {business.text.map((paragraph) => (
+              <p key={paragraph.slice(0, 40)}>{paragraph}</p>
+            ))}
+          </div>
+          <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 mt-8">
+            <h3 className="text-lg font-bold text-gray-900 mb-3">{business.listTitle}</h3>
+            <CheckList items={business.list} />
+          </div>
+          {business.note && <Note note={business.note} className="mt-6" />}
+        </section>
+      )}
+
+      {/* Cómo se contrata */}
+      {steps && (
+        <section className={business ? "bg-gray-50 border-y border-gray-200" : undefined}>
+          <div className="max-w-4xl mx-auto px-6 py-16">
+            <Eyebrow text={steps.eyebrow} />
+            <h2 className="text-2xl md:text-3xl font-black text-gray-900 mb-8">{steps.title}</h2>
+            <ol className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              {steps.items.map((step, i) => (
+                <li key={step.title} className="bg-white rounded-3xl border border-gray-200 p-8">
+                  <div className="w-12 h-12 rounded-full bg-[#7145d6] text-white flex items-center justify-center font-bold text-xl shadow-md mb-5">
+                    {i + 1}
+                  </div>
+                  <h3 className="text-xl font-bold text-gray-900 mb-2">{step.title}</h3>
+                  <p className="text-gray-500 leading-relaxed">{step.text}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+      )}
+
+      {/* Consejos para preparar el servicio */}
+      {tips && (
+        <section className="max-w-4xl mx-auto px-6 py-16">
+          <Eyebrow text={tips.eyebrow} />
+          <h2 className="text-2xl md:text-3xl font-black text-gray-900 mb-2">{tips.title}</h2>
+          <p className="text-gray-600 leading-relaxed text-lg mb-6">{tips.text}</p>
+          <CheckList items={tips.items} />
+        </section>
+      )}
+
       {/* Preguntas frecuentes */}
-      <section className="max-w-4xl mx-auto px-6 py-16">
-        <h2 className="text-2xl md:text-3xl font-black text-gray-900 mb-8">Preguntas frecuentes</h2>
-        <div className="space-y-4">
-          {content.faq.map((item) => (
-            <details
-              key={item.q}
-              className="group bg-gray-50 border border-gray-200 rounded-2xl px-6 py-4"
+      <FaqSection title={content.faqTitle} items={faq} />
+
+      {/* Cierre */}
+      {closing && (
+        <section className="bg-[#7145d6] text-white">
+          <div className="max-w-4xl mx-auto px-6 py-16">
+            <h2 className="text-2xl md:text-3xl font-black tracking-tight">{closing.title}</h2>
+            <p className="text-lg text-white/85 mt-3 font-light">{closing.text}</p>
+            <Link
+              href={startHref}
+              className="inline-flex items-center gap-2 mt-8 bg-white text-[#7145d6] font-semibold px-7 py-3.5 rounded-full hover:bg-white/90 transition-colors shadow-lg"
             >
-              <summary className="font-semibold text-gray-900 cursor-pointer list-none flex items-center justify-between gap-4">
-                {item.q}
-                <span className="material-symbols-outlined text-gray-400 group-open:rotate-180 transition-transform">
-                  expand_more
-                </span>
-              </summary>
-              <p className="text-gray-600 leading-relaxed mt-3">{item.a}</p>
-            </details>
-          ))}
-        </div>
-      </section>
+              {resolve(closing.cta, tariffs)}
+              <span className="material-symbols-outlined text-lg">arrow_forward</span>
+            </Link>
+            {closing.note && (
+              <p className="text-white/70 text-sm mt-4">{resolve(closing.note, tariffs)}</p>
+            )}
+            {closing.cross && (
+              <p className="text-white/85 mt-4">
+                {closing.cross.before}
+                <Link href={closing.cross.href} className="text-white underline underline-offset-4">
+                  {closing.cross.text}
+                </Link>
+                {closing.cross.after}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {blog && <BlogLinks title={blog.title} posts={blog.posts} />}
 
       <Footer />
 
@@ -156,18 +273,41 @@ export default async function ServiceLanding({ serviceKey }) {
                 url: `${SITE_URL}/${service.slug}`,
               },
             },
-            {
-              "@context": "https://schema.org",
-              "@type": "FAQPage",
-              mainEntity: content.faq.map((item) => ({
-                "@type": "Question",
-                name: item.q,
-                acceptedAnswer: { "@type": "Answer", text: item.a },
-              })),
-            },
+            faqJsonLd(faq),
           ]),
         }}
       />
+    </div>
+  );
+}
+
+function Eyebrow({ text }) {
+  if (!text) return null;
+  return (
+    <p className="text-sm font-semibold uppercase tracking-wider text-[#7145d6] mb-2">{text}</p>
+  );
+}
+
+function CheckList({ items }) {
+  return (
+    <ul className="space-y-3">
+      {items.map((item) => (
+        <li key={item} className="flex items-start gap-3 text-sm">
+          <span className="material-symbols-outlined text-xl flex-shrink-0 text-[#7145d6]">
+            check_circle
+          </span>
+          <span className="text-gray-600">{item}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Note({ note, className = "" }) {
+  return (
+    <div className={`bg-purple-50 border border-purple-100 rounded-2xl p-6 ${className}`}>
+      <p className="font-semibold text-gray-900">{note.title}</p>
+      <p className="text-gray-600 text-sm leading-relaxed mt-1">{note.text}</p>
     </div>
   );
 }
