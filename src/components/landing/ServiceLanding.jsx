@@ -6,6 +6,7 @@ import BlogLinks from "@/components/landing/BlogLinks";
 import { getServicePage, resolve } from "@/lib/serviceContent";
 import { getTariffs } from "@/lib/tariffs.server";
 import { SITE_URL } from "@/lib/blog";
+import { pageMetadata } from "@/lib/seo";
 
 /**
  * Plantilla de las páginas de servicio (`/portes-albacete`, `/mini-mudanzas-albacete`…).
@@ -312,30 +313,21 @@ function Note({ note, className = "" }) {
   );
 }
 
-/** Metadatos de la página de servicio, para el `generateMetadata` de cada ruta. */
-export function serviceMetadata(serviceKey) {
+/**
+ * Metadatos de la página de servicio, para el `generateMetadata` de cada ruta.
+ * Asíncrono porque el título y la descripción llevan el precio de las tarifas
+ * vivas (el mismo que se ve en la página).
+ */
+export async function serviceMetadata(serviceKey) {
   const page = getServicePage(serviceKey);
   if (!page) return {};
   const { service, content } = page;
-  const url = `${SITE_URL}/${service.slug}`;
+  const tariffs = await getTariffs();
 
-  return {
-    title: content.metaTitle,
-    description: content.metaDescription,
+  return pageMetadata({
+    title: resolve(content.metaTitle, tariffs),
+    description: resolve(content.metaDescription, tariffs),
+    path: `/${service.slug}`,
     keywords: content.keywords,
-    alternates: { canonical: url },
-    openGraph: {
-      title: content.metaTitle,
-      description: content.metaDescription,
-      url,
-      type: "website",
-      locale: "es_ES",
-      siteName: "ClicyVoy",
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: content.metaTitle,
-      description: content.metaDescription,
-    },
-  };
+  });
 }

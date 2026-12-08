@@ -1,20 +1,15 @@
 import Link from "next/link";
 import LandingNavbar from "@/components/landing/LandingNavbar";
 import Footer from "@/components/landing/Footer";
-import { listPublishedPosts, SITE_URL } from "@/lib/blog";
+import { listPublishedPosts } from "@/lib/blog";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: "Blog — ClicyVoy | Portes y mudanzas en Albacete",
+export const metadata = pageMetadata({
+  title: "Blog de portes y mudanzas en Albacete",
   description:
     "Consejos de portes, mudanzas y transporte en Albacete capital: guías, precios y trucos del equipo de ClicyVoy.",
-  alternates: { canonical: `${SITE_URL}/blog` },
-  openGraph: {
-    title: "Blog de ClicyVoy",
-    description: "Consejos de portes y mudanzas en Albacete.",
-    url: `${SITE_URL}/blog`,
-    type: "website",
-  },
-};
+  path: "/blog",
+});
 
 export default async function BlogPage() {
   const posts = await listPublishedPosts();

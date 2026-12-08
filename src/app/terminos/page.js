@@ -1,9 +1,13 @@
 import PreciosVigentes from "./PreciosVigentes";
 import ProgramaComerciales from "./ProgramaComerciales";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: "Términos y Condiciones — ClicyVoy",
-};
+export const metadata = pageMetadata({
+  title: "Términos y condiciones",
+  description:
+    "Condiciones de uso de ClicyVoy en Albacete: reservas de portes, mini mudanzas, entregas para tiendas y envío de paquetes, precios, cancelaciones e incidencias.",
+  path: "/terminos",
+});
 
 // Correo de contacto público (debe coincidir con el de la Política de Privacidad).
 const CONTACT_EMAIL = "portemaniafurgo@gmail.com";

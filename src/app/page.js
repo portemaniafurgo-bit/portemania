@@ -11,6 +11,16 @@ import BlogLinks from "@/components/landing/BlogLinks";
 import Footer from "@/components/landing/Footer";
 import { getTariffs } from "@/lib/tariffs.server";
 import { eur } from "@/lib/serviceContent";
+import { pageMetadata } from "@/lib/seo";
+
+// La home ya lleva la marca en el título: no pasa por el template del layout.
+export const metadata = pageMetadata({
+  title: "Transporte con furgoneta en Albacete | ClicyVoy",
+  absolute: true,
+  description:
+    "Reserva portes de muebles, pequeñas mudanzas, transporte de compras a domicilio y envío de paquetes en Albacete. Consulta el precio antes de confirmar.",
+  path: "/",
+});
 
 /** Preguntas frecuentes de la home, con los precios de las tarifas vivas. */
 function homeFaq(t) {

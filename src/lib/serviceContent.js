@@ -36,9 +36,9 @@ export function resolve(field, t) {
 
 export const SERVICE_CONTENT = {
   porte: {
-    metaTitle: "Portes en Albacete desde 49€ | Furgoneta con conductor | ClicyVoy",
-    metaDescription:
-      "Portes rápidos en Albacete para particulares: muebles, electrodomésticos y objetos sueltos. Desde 49€ con precio cerrado, conductor verificado y seguimiento en tiempo real.",
+    metaTitle: (t) => `Portes en Albacete desde ${eur(t.porte_base)} y transporte de muebles`,
+    metaDescription: (t) =>
+      `Transporta un sofá, una lavadora o un colchón entre dos direcciones de Albacete. Porte desde ${eur(t.porte_base)} a pie de calle, con subida a pisos opcional.`,
     keywords: ["portes Albacete", "porte muebles Albacete", "furgoneta con conductor Albacete"],
     h1: (t) => `Portes en Albacete desde ${eur(t.porte_base)}`,
     lead: "Ese sofá no cabe en tu coche. La lavadora tiene que llegar al otro local. Contrata una furgoneta con conductor para mover muebles, electrodomésticos y objetos sueltos entre dos direcciones de Albacete.",
@@ -195,9 +195,9 @@ export const SERVICE_CONTENT = {
   },
 
   mini_mudanza: {
-    metaTitle: "Mini mudanzas en Albacete desde 99€ | ClicyVoy",
-    metaDescription:
-      "Mini mudanzas en Albacete con furgoneta grande y conductor: 99€ con 2 horas incluidas. Añade paradas intermedias y ayuda del conductor. Reserva online en minutos.",
+    metaTitle: (t) => `Pequeñas mudanzas en Albacete desde ${eur(t.mudanza_base)}`,
+    metaDescription: (t) =>
+      `Mudanzas de habitación, piso pequeño o trastero en Albacete. Furgoneta con conductor desde ${eur(t.mudanza_base)}, con dos horas incluidas y ayuda opcional para la carga.`,
     keywords: ["mini mudanza Albacete", "mudanza barata Albacete", "furgoneta grande Albacete"],
     h1: (t) => `Pequeñas mudanzas en Albacete desde ${eur(t.mudanza_base)}`,
     lead: "Cambia de habitación o de piso con una furgoneta grande y conductor durante dos horas. Traslada tus muebles, tu colchón y tus cajas por Albacete, y añade ayuda para cargar y descargar si la necesitas.",
@@ -364,9 +364,9 @@ export const SERVICE_CONTENT = {
   // Enfoque B2B (comercios). Del texto nuevo de Renato solo se toma lo que
   // encaja con ese enfoque; la versión para particulares va aparte.
   porte_tienda: {
-    metaTitle: "Portes para tiendas en Albacete | Reparto para tu negocio | ClicyVoy",
-    metaDescription:
-      "Servicio de entrega para comercios de Albacete por 40€: hasta 3 productos, entrega a pie de calle con subida a domicilio si hay ascensor y firma del receptor. Automatiza tus entregas sin contratar personal.",
+    metaTitle: "Portes para tiendas en Albacete: reparto para tu negocio",
+    metaDescription: (t) =>
+      `Servicio de entrega para comercios de Albacete por ${eur(t.tienda_base)}: hasta 3 productos, entrega a pie de calle con subida a domicilio si hay ascensor y firma del receptor. Automatiza tus entregas sin contratar personal.`,
     keywords: [
       "reparto para tiendas Albacete",
       "entrega a domicilio comercios Albacete",
@@ -455,9 +455,9 @@ export const SERVICE_CONTENT = {
   },
 
   paquete: {
-    metaTitle: "Envío de paquetes en Albacete y Villarrobledo | ClicyVoy",
+    metaTitle: "Envío de paquetes en Albacete el mismo día",
     metaDescription:
-      "Envía paquetes en Albacete el mismo día desde 7,99€ y a Villarrobledo en 24 horas por 19,99€ hasta 10 kg. Recogida a domicilio y firma del receptor.",
+      "Recogida de paquetes y documentos a domicilio en Albacete y entrega en el día en la capital. Envíos de Albacete a Villarrobledo en 24 horas.",
     keywords: [
       "envío de paquetes Albacete",
       "mensajería Albacete",
