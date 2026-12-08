@@ -13,6 +13,7 @@ export default async function sitemap() {
     // Página B2B: no es un servicio del flujo, por eso no sale de SERVICE_LIST.
     { url: `${SITE_URL}/comercios`, changeFrequency: "monthly", priority: 0.9 },
     { url: `${SITE_URL}/blog`, changeFrequency: "daily", priority: 0.8 },
+    { url: `${SITE_URL}/aviso-legal`, changeFrequency: "yearly", priority: 0.3 },
     { url: `${SITE_URL}/terminos`, changeFrequency: "yearly", priority: 0.3 },
     { url: `${SITE_URL}/privacidad`, changeFrequency: "yearly", priority: 0.3 },
     { url: `${SITE_URL}/cookies`, changeFrequency: "yearly", priority: 0.3 },
