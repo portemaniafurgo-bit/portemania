@@ -5,8 +5,8 @@ import FaqSection, { faqJsonLd } from "@/components/landing/FaqSection";
 import BlogLinks from "@/components/landing/BlogLinks";
 import { getServicePage, resolve } from "@/lib/serviceContent";
 import { getTariffs } from "@/lib/tariffs.server";
-import { SITE_URL } from "@/lib/blog";
-import { pageMetadata } from "@/lib/seo";
+import JsonLd from "@/components/seo/JsonLd";
+import { breadcrumbJsonLd, pageMetadata, serviceJsonLd } from "@/lib/seo";
 
 /**
  * Plantilla de las páginas de servicio (`/portes-albacete`, `/mini-mudanzas-albacete`…).
@@ -255,28 +255,19 @@ export default async function ServiceLanding({ serviceKey }) {
 
       <Footer />
 
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify([
-            {
-              "@context": "https://schema.org",
-              "@type": "Service",
-              name: service.landingTitle,
-              description: service.landingSubtitle,
-              serviceType: service.label,
-              areaServed: { "@type": "City", name: "Albacete" },
-              provider: { "@type": "LocalBusiness", name: "ClicyVoy", url: SITE_URL },
-              offers: {
-                "@type": "Offer",
-                price: String(parseFloat(priceRows[0].value)),
-                priceCurrency: "EUR",
-                url: `${SITE_URL}/${service.slug}`,
-              },
-            },
-            faqJsonLd(faq),
-          ]),
-        }}
+      <JsonLd
+        data={[
+          serviceJsonLd({
+            name: h1,
+            description: content.lead,
+            serviceType: service.label,
+            path: `/${service.slug}`,
+            // Misma tarifa que el "Desde" visible de la cabecera.
+            price: tariffs[service.priceKey || "pkg_light"],
+          }),
+          faqJsonLd(faq),
+          breadcrumbJsonLd([{ name: service.label, path: `/${service.slug}` }]),
+        ]}
       />
     </div>
   );

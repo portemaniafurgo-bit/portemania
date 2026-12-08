@@ -68,26 +68,9 @@ export default async function GoogleReviews() {
         </div>
       </div>
 
-      {/* Valoración agregada para los resultados de búsqueda: solo si es real. */}
-      {rating !== null && total > 0 && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              "@context": "https://schema.org",
-              "@type": "LocalBusiness",
-              name: "ClicyVoy",
-              url: "https://clicyvoy.es",
-              areaServed: "Albacete",
-              aggregateRating: {
-                "@type": "AggregateRating",
-                ratingValue: rating,
-                reviewCount: total,
-              },
-            }),
-          }}
-        />
-      )}
+      {/* Sin JSON-LD de valoración: Google no admite reseñas autoasignadas de
+          LocalBusiness (las de su propia ficha) como fragmento enriquecido. La
+          nota se sigue mostrando arriba, enlazada al perfil de Google. */}
     </section>
   );
 }

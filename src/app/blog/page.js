@@ -2,7 +2,8 @@ import Link from "next/link";
 import LandingNavbar from "@/components/landing/LandingNavbar";
 import Footer from "@/components/landing/Footer";
 import { listPublishedPosts } from "@/lib/blog";
-import { pageMetadata } from "@/lib/seo";
+import JsonLd from "@/components/seo/JsonLd";
+import { breadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Blog de portes y mudanzas en Albacete",
@@ -57,6 +58,7 @@ export default async function BlogPage() {
         </div>
       </main>
       <Footer />
+      <JsonLd data={breadcrumbJsonLd([{ name: "Blog", path: "/blog" }])} />
     </div>
   );
 }

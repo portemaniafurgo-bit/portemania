@@ -1,6 +1,7 @@
 import PreciosVigentes from "./PreciosVigentes";
 import ProgramaComerciales from "./ProgramaComerciales";
-import { pageMetadata } from "@/lib/seo";
+import JsonLd from "@/components/seo/JsonLd";
+import { breadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Términos y condiciones",
@@ -116,6 +117,7 @@ export default function TerminosPage() {
           encendido y abierto al público, o para el personal. Vacío no ocupa
           sitio y la numeración de arriba sigue siendo correlativa. */}
       <ProgramaComerciales number={13} />
+      <JsonLd data={breadcrumbJsonLd([{ name: "Términos y condiciones", path: "/terminos" }])} />
     </div>
   );
 }

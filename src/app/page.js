@@ -4,14 +4,15 @@ import HeroSection from "@/components/landing/HeroSection";
 import ServicesSection from "@/components/landing/ServicesSection";
 import HowItWorks from "@/components/landing/HowItWorks";
 import SeoContent from "@/components/landing/SeoContent";
-import FaqSection from "@/components/landing/FaqSection";
+import FaqSection, { faqJsonLd } from "@/components/landing/FaqSection";
+import JsonLd from "@/components/seo/JsonLd";
 import GoogleReviews from "@/components/landing/GoogleReviews";
 import DriversSection from "@/components/landing/DriversSection";
 import BlogLinks from "@/components/landing/BlogLinks";
 import Footer from "@/components/landing/Footer";
 import { getTariffs } from "@/lib/tariffs.server";
 import { eur } from "@/lib/serviceContent";
-import { pageMetadata } from "@/lib/seo";
+import { LOCAL_BUSINESS, pageMetadata } from "@/lib/seo";
 
 // La home ya lleva la marca en el título: no pasa por el template del layout.
 export const metadata = pageMetadata({
@@ -64,6 +65,7 @@ const homePosts = [
 
 export default async function LandingPage() {
   const tariffs = await getTariffs();
+  const faq = homeFaq(tariffs);
 
   return (
     <div className="min-h-screen">
@@ -83,11 +85,14 @@ export default async function LandingPage() {
       <ServicesSection />
       <HowItWorks />
       <SeoContent />
-      <FaqSection title="Preguntas frecuentes antes de reservar" items={homeFaq(tariffs)} />
+      <FaqSection title="Preguntas frecuentes antes de reservar" items={faq} />
       <GoogleReviews />
       <DriversSection />
       <BlogLinks title="Consejos para tus transportes en Albacete" posts={homePosts} />
       <Footer />
+
+      {/* Empresa (sin valoración autoasignada) y preguntas frecuentes visibles. */}
+      <JsonLd data={[{ "@context": "https://schema.org", ...LOCAL_BUSINESS }, faqJsonLd(faq)]} />
     </div>
   );
 }

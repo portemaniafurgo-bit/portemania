@@ -1,4 +1,5 @@
-import { pageMetadata } from "@/lib/seo";
+import JsonLd from "@/components/seo/JsonLd";
+import { breadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Eliminar tu cuenta",
@@ -83,6 +84,7 @@ export default function EliminarCuentaPage() {
           Puede consultar cómo tratamos sus datos en la <a href="/privacidad" className="text-primary hover:underline">Política de Privacidad</a> y las condiciones del servicio en los <a href="/terminos" className="text-primary hover:underline">Términos y Condiciones</a>. Para cualquier duda, escríbanos a <a href={`mailto:${CONTACT_EMAIL}`} className="text-primary hover:underline">{CONTACT_EMAIL}</a>.
         </p>
       </section>
+      <JsonLd data={breadcrumbJsonLd([{ name: "Eliminar tu cuenta", path: "/eliminar-cuenta" }])} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { pageMetadata } from "@/lib/seo";
+import JsonLd from "@/components/seo/JsonLd";
+import { breadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Política de privacidad",
@@ -186,6 +187,7 @@ export default function PrivacidadPage() {
           Para cualquier cuestión sobre esta Política de Privacidad o el tratamiento de sus datos, puede contactar con ClicyVoy en <a href={`mailto:${CONTACT_EMAIL}`} className="text-primary hover:underline">{CONTACT_EMAIL}</a>.
         </p>
       </section>
+      <JsonLd data={breadcrumbJsonLd([{ name: "Política de privacidad", path: "/privacidad" }])} />
     </div>
   );
 }
