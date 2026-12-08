@@ -51,6 +51,13 @@ export default async function SeoContent() {
             <strong className="text-gray-900">{eur(tariffs.tienda_base)} por entrega</strong>,
             hasta 3 productos por servicio.
           </p>
+          <p>
+            Comercios de Albacete que confían en ClicyVoy.{" "}
+            <Link href="/comercios" className="text-[#7145d6] hover:underline">
+              Conoce los comercios que usan nuestros servicios
+            </Link>
+            .
+          </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-8">

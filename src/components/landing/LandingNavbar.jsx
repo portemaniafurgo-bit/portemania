@@ -60,6 +60,12 @@ export default function LandingNavbar() {
             Cómo funciona
           </Link>
           <Link
+            href="/comercios"
+            className="text-gray-600 hover:text-[#7145d6] transition-colors font-medium text-sm"
+          >
+            Comercios
+          </Link>
+          <Link
             href="/ser-conductor"
             className="text-[#7145d6] font-medium text-sm bg-purple-50 px-4 py-1.5 rounded-full hover:bg-purple-100 transition-colors"
           >
@@ -120,6 +126,13 @@ export default function LandingNavbar() {
               className="block py-2.5 text-gray-700 font-medium text-sm hover:text-[#7145d6] transition-colors"
             >
               Cómo funciona
+            </Link>
+            <Link
+              href="/comercios"
+              onClick={() => setOpen(false)}
+              className="block py-2.5 text-gray-700 font-medium text-sm hover:text-[#7145d6] transition-colors"
+            >
+              Comercios
             </Link>
             <Link
               href="/ser-conductor"

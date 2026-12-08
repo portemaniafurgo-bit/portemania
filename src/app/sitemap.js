@@ -10,6 +10,8 @@ export default async function sitemap() {
     { url: SITE_URL, changeFrequency: "weekly", priority: 1 },
     { url: `${SITE_URL}/solicitar`, changeFrequency: "monthly", priority: 0.9 },
     { url: `${SITE_URL}/ser-conductor`, changeFrequency: "monthly", priority: 0.8 },
+    // Página B2B: no es un servicio del flujo, por eso no sale de SERVICE_LIST.
+    { url: `${SITE_URL}/comercios`, changeFrequency: "monthly", priority: 0.9 },
     { url: `${SITE_URL}/blog`, changeFrequency: "daily", priority: 0.8 },
     { url: `${SITE_URL}/terminos`, changeFrequency: "yearly", priority: 0.3 },
     { url: `${SITE_URL}/privacidad`, changeFrequency: "yearly", priority: 0.3 },

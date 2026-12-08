@@ -273,14 +273,14 @@ export default async function ServiceLanding({ serviceKey }) {
   );
 }
 
-function Eyebrow({ text }) {
+export function Eyebrow({ text }) {
   if (!text) return null;
   return (
     <p className="text-sm font-semibold uppercase tracking-wider text-[#7145d6] mb-2">{text}</p>
   );
 }
 
-function CheckList({ items }) {
+export function CheckList({ items }) {
   return (
     <ul className="space-y-3">
       {items.map((item) => (
@@ -295,7 +295,7 @@ function CheckList({ items }) {
   );
 }
 
-function Note({ note, className = "" }) {
+export function Note({ note, className = "" }) {
   return (
     <div className={`bg-purple-50 border border-purple-100 rounded-2xl p-6 ${className}`}>
       <p className="font-semibold text-gray-900">{note.title}</p>
