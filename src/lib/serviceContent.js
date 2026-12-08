@@ -361,57 +361,66 @@ export const SERVICE_CONTENT = {
     },
   },
 
-  // Enfoque B2B (comercios). Del texto nuevo de Renato solo se toma lo que
-  // encaja con ese enfoque; la versión para particulares va aparte.
+  // Enfoque particulares (web de Renato, dic-2026): recogemos tu compra en la
+  // tienda y te la llevamos a casa. Lo B2B (comercios) vive en /comercios.
   porte_tienda: {
-    metaTitle: "Portes para tiendas en Albacete: reparto para tu negocio",
-    metaDescription: (t) =>
-      `Servicio de entrega para comercios de Albacete por ${eur(t.tienda_base)}: hasta 3 productos, entrega a pie de calle con subida a domicilio si hay ascensor y firma del receptor. Automatiza tus entregas sin contratar personal.`,
+    metaTitle: "Transporte de compras de tienda a domicilio en Albacete",
+    metaDescription:
+      "Recogemos tus muebles, electrodomésticos y compras voluminosas en la tienda de Albacete y te los llevamos a casa. Consulta el precio y reserva tu furgoneta.",
     keywords: [
-      "reparto para tiendas Albacete",
-      "entrega a domicilio comercios Albacete",
+      "recogida en tienda Albacete",
+      "transporte de compras a domicilio Albacete",
+      "llevar compra a casa Albacete",
       "transporte electrodomésticos Albacete",
     ],
-    h1: "Contrata el servicio de entrega para tu negocio",
-    lead: "Entrega a pie de calle, con subida a domicilio si hay ascensor, y firma del receptor. Hasta 3 productos por servicio.",
-    intro: [
-      "Si tienes una tienda en Albacete y entregas a domicilio, este servicio sustituye a tener repartidor propio. Contratas la entrega cuando la necesitas, sin costes fijos ni vehículo parado.",
-      "Trabajamos habitualmente con tiendas de electrodomésticos y muebles. Cada entrega queda geolocalizada y firmada por quien la recibe, así que tienes justificante de la entrega sin llamar a nadie.",
-      "También sirve para particulares: si has comprado algo en una tienda y necesitas que te lo lleven a casa, este es el servicio.",
-      "Cada servicio incluye hasta 3 productos. La entrega es a pie de calle; si el edificio tiene ascensor, lo subimos hasta tu puerta.",
+    h1: "Recogemos tus compras en Albacete y te las llevamos a casa",
+    lead: "Ese mueble, la lavadora nueva o las cajas que acabas de comprar: recogemos tu compra en la tienda y la llevamos a tu domicilio con una furgoneta con conductor en Albacete. Consulta el precio antes de contratar y coordina la recogida desde tu móvil.",
+    highlights: (t) => [
+      `${eur(t.tienda_base)} por servicio`,
+      "Subida con ascensor incluida",
+      "Firma en la entrega",
     ],
+    headerNote: "Indica qué has comprado, sus dimensiones y cómo es el acceso a tu domicilio.",
     uses: {
-      title: "Entregas a domicilio para tiendas de muebles y electrodomésticos",
+      eyebrow: "Compra sin pensar en el maletero",
+      title: "Tu furgoneta con conductor en Albacete para recoger compras",
+      text: "Cuando el coche se queda pequeño, organiza el transporte desde el comercio hasta tu domicilio. Describe los objetos y sus medidas para comprobar que la recogida se adapta al servicio.",
       items: [
         {
-          icon: "draw",
-          title: "Firma en la entrega",
-          text: "El receptor firma al recibir. Queda registrada con la hora y la ubicación.",
+          icon: "chair",
+          title: "Muebles para tu casa",
+          text: "Un escritorio, una estantería o un mueble auxiliar. Coordina con la tienda que la compra esté preparada para recoger.",
         },
         {
-          icon: "elevator",
-          title: "Subida si hay ascensor",
-          text: "Se entrega a pie de calle y se sube al piso solo cuando el edificio tiene ascensor.",
+          icon: "kitchen",
+          title: "Electrodomésticos",
+          text: "Recogemos tu lavadora, frigorífico u otro electrodoméstico. Indica sus dimensiones y comprueba los accesos del edificio.",
+        },
+        {
+          icon: "inventory_2",
+          title: "Compras voluminosas",
+          text: "Cajas y artículos que no puedes llevar en el turismo. Detalla la cantidad y el tamaño antes de contratar.",
         },
         {
           icon: "storefront",
-          title: "Sin personal en nómina",
-          text: "Pagas por entrega. Ni sueldos, ni furgoneta, ni seguro de vehículo.",
-        },
-        {
-          icon: "share_location",
-          title: "Entregas geolocalizadas",
-          text: "Tú y tu cliente veis el reparto avanzar en tiempo real.",
+          title: "Entregas de tu comercio",
+          text: "Si tienes una tienda, organiza el transporte de las compras de tus clientes y coordina la entrega a domicilio.",
         },
       ],
     },
     pricing: {
+      eyebrow: "El transporte, claro desde el principio",
+      title: (t) => `De la tienda a tu domicilio por ${eur(t.tienda_base)}`,
+      text: (t) => [
+        `Contrata la recogida de tu compra en Albacete por ${eur(t.tienda_base)} por servicio. Revisa el importe final durante la reserva.`,
+        "El servicio incluye la subida a domicilio si hay ascensor. Indica las dimensiones de la compra y del acceso para comprobar que los objetos pueden llegar hasta tu piso.",
+      ],
       groups: [
         {
-          title: "¿Qué incluye la entrega?",
+          title: "¿Qué incluye la recogida en tienda?",
           items: [
-            "Furgoneta con conductor para transportar la compra.",
-            "Recogida en la tienda y entrega en el domicilio del cliente.",
+            "Furgoneta con conductor para transportar tu compra.",
+            "Recogida en tienda y entrega en tu domicilio.",
             "Subida al piso si hay ascensor.",
             "Firma del receptor en la entrega.",
           ],
@@ -424,27 +433,81 @@ export const SERVICE_CONTENT = {
     },
     prices: (t) => [
       {
-        label: "Entrega para tiendas",
+        label: "Recogida en tienda",
         value: `${t.tienda_base}€`,
         hint: "Por servicio, hasta 3 productos, con subida si hay ascensor",
       },
     ],
-    faq: () => [
+    steps: {
+      eyebrow: "De la compra a la entrega",
+      title: "Cómo recoger tu compra con ClicyVoy",
+      items: [
+        {
+          title: "Coordina con la tienda",
+          text: "Comprueba que la compra esté pagada, preparada y disponible para su recogida.",
+        },
+        {
+          title: "Describe la carga",
+          text: "Indica la tienda, el destino, el tamaño de los objetos y si hay ascensor.",
+        },
+        {
+          title: "Revisa y solicita",
+          text: "Consulta el precio y las condiciones antes de confirmar el transporte.",
+        },
+        {
+          title: "Recibe tu compra",
+          text: "Coordina la entrega con el conductor y ten a alguien disponible para recibir y firmar.",
+        },
+      ],
+    },
+    tips: {
+      eyebrow: "Cuando necesitas moverlo cuanto antes",
+      title: "Transportes urgentes en Albacete para tus compras",
+      text: "Si necesitas recoger una compra hoy, consulta la disponibilidad al solicitar el servicio. Indica cuándo estará preparada en la tienda y el horario de recogida para coordinar el transporte. La aceptación y la hora dependen de los conductores disponibles.",
+    },
+    business: {
+      eyebrow: "También para tu negocio",
+      title: "¿Tienes un comercio y quieres llevar las compras a tus clientes?",
+      text: [
+        "Ofrece una solución de transporte a quienes necesitan llevarse una compra voluminosa. Solicita el servicio y coordina la recogida desde tu tienda y la entrega al cliente.",
+      ],
+      cta: "Organizar una entrega de mi tienda",
+      card: {
+        title: "Comercios que confían en ClicyVoy",
+        text: "Conoce los negocios que ya utilizan nuestros servicios para transportar sus productos.",
+        href: "/comercios",
+        link: "Ver comercios",
+      },
+    },
+    faqTitle: "Preguntas frecuentes sobre recogidas en tienda en Albacete",
+    faq: (t) => [
       {
-        q: "¿Qué diferencia hay con un porte normal?",
-        a: "Este servicio lleva hasta 3 productos comprados en tienda, se entrega a pie de calle con subida al domicilio solo si hay ascensor, y la firma del receptor es obligatoria. El porte no lleva firma.",
+        q: "¿Cuánto cuesta recoger una compra en tienda?",
+        a: `La tarifa es de ${eur(t.tienda_base)} por servicio. Consulta el importe final y las condiciones aplicables durante la reserva antes de confirmar.`,
       },
       {
-        q: "Tengo una tienda, ¿puedo tener un acuerdo?",
-        a: "Sí. Escríbenos y organizamos el volumen de entregas de tu negocio. Si repartes a diario, podemos ajustar el flujo a tu forma de trabajar.",
+        q: "¿Podéis recoger mi compra hoy?",
+        a: "Consulta la disponibilidad al solicitar el transporte. Indica el horario de la tienda y cuándo estará lista la compra. La aceptación y la hora de recogida dependen de los conductores disponibles.",
       },
       {
-        q: "¿Mi cliente puede seguir la entrega?",
-        a: "Sí, la entrega se sigue en el mapa en tiempo real y avisamos en cada cambio de estado.",
+        q: "¿Subís la compra hasta mi piso?",
+        a: "El servicio incluye subida a domicilio si hay ascensor. Comprueba que los objetos caben por las puertas y en el ascensor. Si no hay ascensor o la compra no cabe, consulta las opciones antes de contratar.",
+      },
+      {
+        q: "¿Tengo que avisar a la tienda?",
+        a: "Sí, coordina que la compra esté pagada y preparada para recoger. Consulta qué justificante o autorización necesita la tienda para entregársela al conductor y facilita la información necesaria.",
+      },
+      {
+        q: "¿Recogéis muebles y electrodomésticos?",
+        a: "Puedes solicitar el transporte de muebles, electrodomésticos y otras compras voluminosas. Indica el número de objetos, su peso y dimensiones para comprobar que el servicio se adapta a la carga.",
       },
       {
         q: "¿Incluye montaje o instalación?",
         a: "El montaje de muebles, la instalación de electrodomésticos y la retirada del aparato antiguo no se anuncian como incluidos. Consulta cualquier necesidad adicional antes de contratar.",
+      },
+      {
+        q: "¿Puedo solicitar el servicio para mi comercio?",
+        a: "Sí. Puedes organizar la recogida desde tu tienda y la entrega en el domicilio de tu cliente. Indica correctamente las direcciones y coordina que haya alguien para recibir.",
       },
       {
         q: "¿Qué servicio elijo para mover objetos entre dos domicilios?",
@@ -452,6 +515,32 @@ export const SERVICE_CONTENT = {
         link: { text: "portes en Albacete", href: "/portes-albacete" },
       },
     ],
+    closing: {
+      title: "Tu compra ya está elegida. Organiza cómo llevarla.",
+      text: "Indica la tienda y tu domicilio y solicita una furgoneta con conductor en Albacete.",
+      cta: () => "Solicitar recogida en tienda",
+      note: (t) => `${eur(t.tienda_base)} por servicio`,
+    },
+    blog: {
+      title: "Ideas para llevar tus compras a casa",
+      posts: [
+        {
+          slug: "transportamos-tus-compras-de-leroy",
+          title: "Cómo llevar tus compras de Leroy Merlin a casa",
+          text: "Organiza la recogida cuando la compra no cabe en el coche.",
+        },
+        {
+          slug: "tus-compras-de-wallapop-en-minutos",
+          title: "Cómo transportar tus compras de Wallapop en Albacete",
+          text: "Opciones para trasladar una compra de segunda mano.",
+        },
+        {
+          slug: "alquiler-furgonetas-con-conductor-albacete",
+          title: "Furgoneta con conductor para portes y mudanzas",
+          text: "Conoce cómo organizar el traslado de muebles y enseres.",
+        },
+      ],
+    },
   },
 
   paquete: {

@@ -28,6 +28,7 @@ export default async function ServiceLanding({ serviceKey }) {
   const faq = content.faq(tariffs);
   const startHref = `/solicitar?service=${service.key}`;
   const h1 = resolve(content.h1, tariffs);
+  const highlights = resolve(content.highlights, tariffs);
   const { uses, pricing, steps, tips, business, closing, blog } = content;
 
   return (
@@ -52,9 +53,9 @@ export default async function ServiceLanding({ serviceKey }) {
             {content.lead}
           </p>
 
-          {content.highlights?.length > 0 && (
+          {highlights?.length > 0 && (
             <ul className="flex flex-wrap gap-x-6 gap-y-2 mt-6 text-sm text-white/85">
-              {content.highlights.map((item) => (
+              {highlights.map((item) => (
                 <li key={item} className="flex items-center gap-2">
                   <span className="material-symbols-outlined text-xl text-white/80">check_circle</span>
                   {item}
@@ -114,7 +115,7 @@ export default async function ServiceLanding({ serviceKey }) {
         <div className="max-w-4xl mx-auto px-6 py-16">
           <Eyebrow text={pricing?.eyebrow} />
           <h2 className="text-2xl md:text-3xl font-black text-gray-900 mb-2">
-            {pricing?.title || `Precios de ${service.label.toLowerCase()}`}
+            {resolve(pricing?.title, tariffs) || `Precios de ${service.label.toLowerCase()}`}
           </h2>
           {resolve(pricing?.text, tariffs)?.map((paragraph) => (
             <p key={paragraph.slice(0, 40)} className="text-gray-600 leading-relaxed mb-4">
@@ -170,7 +171,7 @@ export default async function ServiceLanding({ serviceKey }) {
         </div>
       </section>
 
-      {/* Uso profesional (paquetería) */}
+      {/* Uso profesional (paquetería) o para comercios (recogida en tienda) */}
       {business && (
         <section className="max-w-4xl mx-auto px-6 py-16">
           <Eyebrow text={business.eyebrow} />
@@ -180,10 +181,34 @@ export default async function ServiceLanding({ serviceKey }) {
               <p key={paragraph.slice(0, 40)}>{paragraph}</p>
             ))}
           </div>
-          <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 mt-8">
-            <h3 className="text-lg font-bold text-gray-900 mb-3">{business.listTitle}</h3>
-            <CheckList items={business.list} />
-          </div>
+          {business.cta && (
+            <Link
+              href={startHref}
+              className="inline-flex items-center gap-2 mt-6 text-sm font-medium text-[#7145d6] underline-offset-4 hover:underline"
+            >
+              {business.cta}
+              <span className="material-symbols-outlined text-lg">arrow_forward</span>
+            </Link>
+          )}
+          {business.list?.length > 0 && (
+            <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 mt-8">
+              <h3 className="text-lg font-bold text-gray-900 mb-3">{business.listTitle}</h3>
+              <CheckList items={business.list} />
+            </div>
+          )}
+          {business.card && (
+            <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 mt-8">
+              <h3 className="text-lg font-bold text-gray-900 mb-1">{business.card.title}</h3>
+              <p className="text-gray-600 text-sm leading-relaxed">{business.card.text}</p>
+              <Link
+                href={business.card.href}
+                className="inline-flex items-center gap-1 mt-4 text-sm font-medium text-[#7145d6] underline-offset-4 hover:underline"
+              >
+                {business.card.link}
+                <span className="material-symbols-outlined text-lg">arrow_forward</span>
+              </Link>
+            </div>
+          )}
           {business.note && <Note note={business.note} className="mt-6" />}
         </section>
       )}
@@ -281,6 +306,7 @@ export function Eyebrow({ text }) {
 }
 
 export function CheckList({ items }) {
+  if (!items?.length) return null;
   return (
     <ul className="space-y-3">
       {items.map((item) => (
