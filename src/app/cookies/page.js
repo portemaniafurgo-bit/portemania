@@ -1,4 +1,5 @@
-import { pageMetadata } from "@/lib/seo";
+import JsonLd from "@/components/seo/JsonLd";
+import { breadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Política de cookies",
@@ -95,6 +96,7 @@ export default function CookiesPage() {
           Para cualquier consulta sobre el uso de cookies en ClicyVoy, puedes contactarnos a través de la plataforma.
         </p>
       </section>
+      <JsonLd data={breadcrumbJsonLd([{ name: "Política de cookies", path: "/cookies" }])} />
     </div>
   );
 }

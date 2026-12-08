@@ -3,7 +3,8 @@ import DriversSection from "@/components/landing/DriversSection";
 import BlogLinks from "@/components/landing/BlogLinks";
 import Footer from "@/components/landing/Footer";
 import SerConductorForm from "./SerConductorForm";
-import { pageMetadata } from "@/lib/seo";
+import JsonLd from "@/components/seo/JsonLd";
+import { breadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Trabaja con tu furgoneta en Albacete",
@@ -37,6 +38,7 @@ export default function SerConductorPage() {
       <SerConductorForm />
       <BlogLinks title="Lecturas para autónomos con furgoneta" posts={driverPosts} />
       <Footer />
+      <JsonLd data={breadcrumbJsonLd([{ name: "Quiero ser conductor", path: "/ser-conductor" }])} />
     </div>
   );
 }
