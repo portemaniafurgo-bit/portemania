@@ -1,6 +1,11 @@
-export const metadata = {
-  title: "Eliminar tu cuenta — ClicyVoy",
-};
+import { pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata({
+  title: "Eliminar tu cuenta",
+  description:
+    "Cómo eliminar tu cuenta de ClicyVoy y qué datos se borran o se conservan por obligación legal.",
+  path: "/eliminar-cuenta",
+});
 
 // Página pública EXIGIDA por Google Play: toda app que permite crear cuenta
 // tiene que publicar una URL donde se explique cómo borrarla, accesible sin

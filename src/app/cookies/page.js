@@ -1,6 +1,11 @@
-export const metadata = {
-  title: "Política de Cookies — ClicyVoy",
-};
+import { pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata({
+  title: "Política de cookies",
+  description:
+    "Qué cookies y tecnologías similares usa ClicyVoy, para qué sirven, cuánto duran y cómo puedes aceptarlas, rechazarlas o borrarlas.",
+  path: "/cookies",
+});
 
 export default function CookiesPage() {
   return (

@@ -3,6 +3,14 @@ import DriversSection from "@/components/landing/DriversSection";
 import BlogLinks from "@/components/landing/BlogLinks";
 import Footer from "@/components/landing/Footer";
 import SerConductorForm from "./SerConductorForm";
+import { pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata({
+  title: "Trabaja con tu furgoneta en Albacete",
+  description:
+    "Buscamos autónomos con furgoneta en Albacete. Elige los portes que te compensan, decide cuándo termina tu jornada y cobra por cada servicio. Envía tu candidatura.",
+  path: "/ser-conductor",
+});
 
 const driverPosts = [
   {

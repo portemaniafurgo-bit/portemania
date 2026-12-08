@@ -9,9 +9,12 @@ import { ArrowLeft } from "lucide-react";
 export async function generateMetadata({ params }) {
   const { slug } = await params;
   const post = await getPublishedPost(slug);
-  if (!post) return { title: "Artículo no encontrado — ClicyVoy" };
+  if (!post) return { title: "Artículo no encontrado" };
   const url = `${SITE_URL}/blog/${post.slug}`;
-  const metaTitle = post.meta_title?.trim() || `${post.title} — Blog ClicyVoy`;
+  // El template del layout ya añade " | ClicyVoy".
+  // Si el título SEO guardado en el admin ya trae la marca, se quita para no duplicarla.
+  const metaTitle =
+    post.meta_title?.trim().replace(/\s*[|—–-]\s*ClicyVoy\s*$/i, "") || post.title;
   return {
     title: metaTitle,
     description: post.excerpt || `${post.title} · Blog de portes y mudanzas en Albacete.`,

@@ -1,6 +1,11 @@
-export const metadata = {
-  title: "Política de Privacidad — ClicyVoy",
-};
+import { pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata({
+  title: "Política de privacidad",
+  description:
+    "Cómo trata ClicyVoy los datos de clientes, destinatarios y conductores: finalidades, destinatarios, conservación y cómo ejercer tus derechos.",
+  path: "/privacidad",
+});
 
 // Correo de contacto público (privacidad y verificación de Google OAuth).
 // Cambiar aquí si el negocio usa otra dirección.

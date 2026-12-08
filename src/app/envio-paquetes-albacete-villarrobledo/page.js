@@ -1,6 +1,9 @@
 import ServiceLanding, { serviceMetadata } from "@/components/landing/ServiceLanding";
 
-export const metadata = serviceMetadata("paquete");
+export async function generateMetadata() {
+  return serviceMetadata("paquete");
+}
+
 export const revalidate = 3600;
 
 export default function Page() {
