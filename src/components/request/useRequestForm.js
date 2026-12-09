@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/lib/entities";
 import { toast } from "@/components/ui/use-toast";
@@ -46,6 +46,9 @@ const emptyForm = (draft = {}) => ({
   // Negociación (solo con cuenta): precio propuesto por el cliente, opcional.
   proposed_price: "",
 });
+
+/** Clave de una pareja recogida-entrega, para saber a qué ruta va una distancia. */
+const routeKey = (origin, destination) => `${origin || ""}|${destination || ""}`;
 
 export function useRequestForm({ draft = {}, requireName = true, guest = true } = {}) {
   const tariffs = useTariffs();
@@ -168,33 +171,68 @@ export function useRequestForm({ draft = {}, requireName = true, guest = true } 
     [form.origin_address, form.destination_address, form.stops, originZoneKey, destinationZoneKey],
   );
 
+  // Última geocodificación de cada punta, con el texto al que pertenece:
+  // { address, lat, lng }. La web no tiene autocompletado y nada borra las
+  // coordenadas del formulario al editar el texto: se leen siempre de aquí, y
+  // solo valen si el texto coincide (si no, volver al paso 1 y cambiar la
+  // dirección dejaría las coordenadas de la anterior).
+  const located = useRef({ origin: null, destination: null });
+  // Igual con la distancia: { key: "recogida|entrega", km } del último cálculo.
+  const routed = useRef(null);
+
+  /** Coordenadas de una punta solo si corresponden al texto actual. */
+  const knownCoords = useCallback((which, address) => {
+    const hit = located.current[which];
+    return hit && address && hit.address === address ? { lat: hit.lat, lng: hit.lng } : null;
+  }, []);
+
   /**
    * Distancia y coordenadas reales por carretera (OSRM). Si falla la
    * geocodificación se guarda null y el pedido sigue: la distancia es
    * informativa, nunca decide el precio.
    */
   const computeRoute = useCallback(async () => {
-    if (!form.origin_address || !form.destination_address) return null;
-    try {
-      const [from, to] = await Promise.all([
-        geocodeAlbacete(form.origin_address),
-        geocodeAlbacete(form.destination_address),
-      ]);
-      if (!from || !to) return null;
-      const route = await fetchRouteEta(from, to);
-      const patch = {
-        distance_km: route?.km ?? null,
-        origin_lat: from.lat,
-        origin_lng: from.lng,
-        destination_lat: to.lat,
-        destination_lng: to.lng,
-      };
-      setForm((prev) => ({ ...prev, ...patch }));
-      return patch;
-    } catch {
-      return null;
+    if (!form.origin_address && !form.destination_address) return null;
+    // Cada punta por su cuenta: si una no se puede ubicar, la otra NO se
+    // pierde (sin coordenadas el mapa del conductor no tiene a dónde ir).
+    // Las que ya se calcularon para este mismo texto se reutilizan.
+    const locate = async (which) => {
+      const address = form[`${which}_address`];
+      if (!address) return null;
+      const known = knownCoords(which, address);
+      if (known) return known;
+      try {
+        const coords = await geocodeAlbacete(address);
+        if (coords) located.current[which] = { address, ...coords };
+        return coords;
+      } catch {
+        return null;
+      }
+    };
+    const [from, to] = await Promise.all([locate("origin"), locate("destination")]);
+    if (!from && !to) return null;
+
+    let km = null;
+    if (from && to) {
+      try {
+        km = (await fetchRouteEta(from, to))?.km ?? null;
+      } catch {
+        km = null;
+      }
+      if (km) routed.current = { key: routeKey(form.origin_address, form.destination_address), km };
     }
-  }, [form.origin_address, form.destination_address]);
+    // Una punta que no se ubica queda en null: así no viajan coordenadas de
+    // una dirección anterior con el texto nuevo.
+    const patch = {
+      distance_km: km,
+      origin_lat: from?.lat ?? null,
+      origin_lng: from?.lng ?? null,
+      destination_lat: to?.lat ?? null,
+      destination_lng: to?.lng ?? null,
+    };
+    setForm((prev) => ({ ...prev, ...patch }));
+    return patch;
+  }, [form, knownCoords]);
 
   // --- Validación por paso -------------------------------------------------
   /** @returns {{ok: boolean, reason: string}} motivo visible para el cliente. */
@@ -265,7 +303,17 @@ export function useRequestForm({ draft = {}, requireName = true, guest = true } 
    */
   const submit = useCallback(
     async ({ force = false, clientName } = {}) => {
-      const route = form.origin_lat ? null : await computeRoute();
+      // Antes, si el paso 1 ya había calculado la ruta, el pedido se enviaba
+      // SIN coordenadas. Ahora se recalcula si falta cualquier punta (o es de
+      // otra dirección) o la distancia, y las coordenadas van siempre.
+      const knownOrigin = knownCoords("origin", form.origin_address);
+      const knownDestination = knownCoords("destination", form.destination_address);
+      const knownKm =
+        routed.current?.key === routeKey(form.origin_address, form.destination_address)
+          ? routed.current.km
+          : null;
+      const needsRoute = !knownOrigin || !knownDestination || !knownKm;
+      const route = needsRoute ? await computeRoute() : null;
       const payload = {
         client_name: clientName || form.client_name,
         client_phone: form.client_phone,
@@ -296,8 +344,12 @@ export function useRequestForm({ draft = {}, requireName = true, guest = true } 
         helpers_count: 0,
         status: "pending",
         payment_status: "pending",
-        distance_km: (route?.distance_km ?? form.distance_km) || null,
-        ...(route || {}),
+        distance_km: (route ? route.distance_km : knownKm) || null,
+        // Siempre las cuatro (la RPC de invitado también las guarda).
+        origin_lat: route ? route.origin_lat : knownOrigin?.lat ?? null,
+        origin_lng: route ? route.origin_lng : knownOrigin?.lng ?? null,
+        destination_lat: route ? route.destination_lat : knownDestination?.lat ?? null,
+        destination_lng: route ? route.destination_lng : knownDestination?.lng ?? null,
         // `force` solo lo entiende la RPC de invitado (salta el aviso de
         // duplicado). En un insert autenticado sería una columna inexistente.
         ...(guest && force ? { force: true } : {}),
@@ -312,7 +364,7 @@ export function useRequestForm({ draft = {}, requireName = true, guest = true } 
 
       return request;
     },
-    [form, photos, service, originZoneKey, destinationZoneKey, computeRoute, guest],
+    [form, photos, service, originZoneKey, destinationZoneKey, computeRoute, knownCoords, guest],
   );
 
   return {
