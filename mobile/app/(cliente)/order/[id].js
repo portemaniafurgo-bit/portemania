@@ -17,6 +17,7 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { supabase } from "../../../lib/supabase";
 import { useAuth } from "../../../lib/auth";
+import { geocodeAlbacete } from "../../../lib/eta";
 import { STATUS_FLOW, STATUS_LABELS, useDriverLocation, useOrder } from "../../../lib/orders";
 import { isActiveJob, isUpcomingJob } from "../../../lib/activeJobs";
 import { serviceOf } from "../../../lib/services";
@@ -382,6 +383,48 @@ export default function OrderDetail() {
     }
   };
 
+  // Respaldo del destino del mapa: si el pedido no trae coordenadas de la
+  // punta a la que va el conductor, se geocodifica la dirección (y se
+  // reintenta cada 45 s mientras falte). Va ANTES de los return tempranos.
+  const [fallbackTarget, setFallbackTarget] = useState(null);
+  useEffect(() => {
+    // Cambia la fase o la dirección: el respaldo anterior ya no vale.
+    setFallbackTarget(null);
+    if (!order || !["accepted", "in_transit", "picked_up"].includes(order.status)) return;
+    const toPickup = ["accepted", "in_transit"].includes(order.status);
+    const lat = toPickup ? order.origin_lat : order.destination_lat;
+    const address = toPickup ? order.origin_address : order.destination_address;
+    if (lat || !address) return;
+
+    let active = true;
+    let timer = null;
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const attempt = () => {
+      geocodeAlbacete(address)
+        .then(coords => {
+          if (!active || !coords) return;
+          setFallbackTarget(coords);
+          stop();
+        })
+        .catch(() => {});
+    };
+    attempt();
+    timer = setInterval(attempt, 45_000);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [
+    order?.status,
+    order?.origin_address,
+    order?.destination_address,
+    order?.origin_lat,
+    order?.destination_lat,
+  ]);
+
   if (loading) return <Loading label="Cargando el pedido…" />;
   if (!order) {
     return (
@@ -405,9 +448,18 @@ export default function OrderDetail() {
     order.driver_id !== user.id;
   // Hasta recoger la carga el conductor va a la recogida; después, a la entrega.
   const goingToPickup = ["accepted", "in_transit"].includes(order.status);
-  const target = goingToPickup
-    ? { lat: order.origin_lat, lng: order.origin_lng, label: "la recogida" }
-    : { lat: order.destination_lat, lng: order.destination_lng, label: "la entrega" };
+  // Coordenadas del pedido y, si no las trae, las de la geocodificación de
+  // respaldo. Sin ninguna, el mapa no tiene destino (hasTarget = false).
+  const targetLat = goingToPickup ? order.origin_lat : order.destination_lat;
+  const targetLng = goingToPickup ? order.origin_lng : order.destination_lng;
+  const targetPoint =
+    targetLat && targetLng ? { lat: targetLat, lng: targetLng } : fallbackTarget;
+  const hasTarget = !!targetPoint;
+  const target = {
+    lat: targetPoint?.lat ?? null,
+    lng: targetPoint?.lng ?? null,
+    label: goingToPickup ? "la recogida" : "la entrega",
+  };
 
   const currentStep = STATUS_FLOW.indexOf(order.status);
   const driverFirst = (order.driver_name || driver?.full_name || "El conductor").split(" ")[0];
@@ -459,10 +511,13 @@ export default function OrderDetail() {
                 <Title>{STATUS_LABELS[order.status] || order.status}</Title>
                 {!liveTracking ? (
                   <Caption>Verás a tu conductor en el mapa cuando se acerque la hora</Caption>
-                ) : mapInfo.route ? (
+                ) : hasTarget && mapInfo.route ? (
                   <Caption>
                     Llega a {target.label} en ~{mapInfo.route.minutes} min · {mapInfo.route.km} km
                   </Caption>
+                ) : !hasTarget ? (
+                  // Sin ubicación de la punta no se promete ningún tiempo.
+                  <Caption>Tu conductor va hacia {target.label}</Caption>
                 ) : (
                   <Caption>Calculando ruta…</Caption>
                 )}
