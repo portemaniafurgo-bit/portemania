@@ -1,17 +1,61 @@
 "use client";
 
 /**
- * Tiempo estimado de llegada por carretera usando el router público de
- * OpenStreetMap (OSRM). Gratis y sin API key, igual que los mapas.
- * Devuelve { minutes, km } o null si el servicio no responde.
+ * Geocodificación de direcciones y tiempo estimado de llegada por carretera.
+ * La ruta sale del router público de OpenStreetMap (OSRM), gratis y sin clave.
  */
-// Zona de servicio: bounding box de Albacete capital
-const ZONE = { latMin: 38.945, latMax: 39.03, lngMin: -1.91, lngMax: -1.81 };
-const inZone = ({ lat, lng }) => lat >= ZONE.latMin && lat <= ZONE.latMax && lng >= ZONE.lngMin && lng <= ZONE.lngMax;
+
+// OJO: escrita así, entera. Next solo incrusta las NEXT_PUBLIC_ que se leen con
+// process.env.NOMBRE literal. Ver docs/GOOGLE-MAPS.md.
+const GOOGLE_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_KEY || "";
 
 /**
- * Geocodifica una dirección de Albacete capital. Primario: Photon (OSM, gratis,
- * CORS abierto y sin restricciones de User-Agent). Respaldo: Nominatim.
+ * Provincia de Albacete (caja aproximada), no solo la capital: Villarrobledo
+ * (39.27, -2.60) es zona de entrega de paquetes.
+ */
+const PROVINCE = { latMin: 38.0, latMax: 39.6, lngMin: -2.95, lngMax: -0.9 };
+const inProvince = ({ lat, lng } = {}) =>
+  Number.isFinite(lat) &&
+  Number.isFinite(lng) &&
+  lat >= PROVINCE.latMin &&
+  lat <= PROVINCE.latMax &&
+  lng >= PROVINCE.lngMin &&
+  lng <= PROVINCE.lngMax;
+
+/** fetch con tiempo límite: al cortar, lanza y el llamador cae a su respaldo. */
+async function fetchWithTimeout(url, options = {}, ms = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Centro del pueblo, de la provincia o del CP: Google lo devuelve cuando no
+// encuentra la calle, y no sirve como destino.
+const VAGUE_TYPES = new Set([
+  "political",
+  "country",
+  "administrative_area_level_1",
+  "administrative_area_level_2",
+  "administrative_area_level_3",
+  "administrative_area_level_4",
+  "locality",
+  "sublocality",
+  "sublocality_level_1",
+  "postal_code",
+  "postal_town",
+  "colloquial_area",
+  "neighborhood",
+]);
+const isVague = (types) => (types || []).length > 0 && types.every((t) => VAGUE_TYPES.has(t));
+
+/**
+ * Geocodifica una dirección de la provincia de Albacete (capital, Villarrobledo…).
+ * Primario: Google Geocoding (si hay clave). Respaldos: Photon y Nominatim.
+ * Si el navegador bloquea la llamada a Google, el catch cae a Photon.
  * Devuelve { lat, lng } o null. Uso ligero: una vez por pedido, con caché del caller.
  */
 export async function geocodeAlbacete(address) {
@@ -19,15 +63,39 @@ export async function geocodeAlbacete(address) {
   // Evitar "..., Albacete, Albacete": solo añadimos la ciudad si no está ya.
   const q = /albacete/i.test(address) ? address : `${address}, Albacete`;
 
+  if (GOOGLE_KEY) {
+    try {
+      const bounds = `${PROVINCE.latMin},${PROVINCE.lngMin}|${PROVINCE.latMax},${PROVINCE.lngMax}`;
+      const res = await fetchWithTimeout(
+        `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}` +
+          `&key=${encodeURIComponent(GOOGLE_KEY)}&language=es&region=es` +
+          `&components=${encodeURIComponent("country:ES")}&bounds=${encodeURIComponent(bounds)}`,
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.status === "OK") {
+          for (const r of data.results || []) {
+            if (isVague(r.types)) continue;
+            const { lat, lng } = r.geometry?.location || {};
+            if (inProvince({ lat, lng })) return { lat, lng };
+          }
+        }
+      }
+    } catch {
+      /* probar respaldo (red, tiempo agotado o CORS) */
+    }
+  }
+
   try {
-    const res = await fetch(
-      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=3&lat=38.9943&lon=-1.8585&lang=default`
+    const bbox = `${PROVINCE.lngMin},${PROVINCE.latMin},${PROVINCE.lngMax},${PROVINCE.latMax}`;
+    const res = await fetchWithTimeout(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=3&lat=38.9943&lon=-1.8585&bbox=${bbox}&lang=default`,
     );
     if (res.ok) {
       const data = await res.json();
       for (const f of data?.features || []) {
         const [lng, lat] = f.geometry?.coordinates || [];
-        if (lat && inZone({ lat, lng })) return { lat, lng };
+        if (inProvince({ lat, lng })) return { lat, lng };
       }
     }
   } catch {
@@ -35,14 +103,16 @@ export async function geocodeAlbacete(address) {
   }
 
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q + ", España")}&format=json&limit=1&countrycodes=es&viewbox=-1.91,39.03,-1.81,38.945&bounded=1`,
-      { headers: { Accept: "application/json" } }
+    const viewbox = `${PROVINCE.lngMin},${PROVINCE.latMax},${PROVINCE.lngMax},${PROVINCE.latMin}`;
+    const res = await fetchWithTimeout(
+      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q + ", España")}&format=json&limit=1&countrycodes=es&viewbox=${viewbox}&bounded=1`,
+      { headers: { Accept: "application/json" } },
     );
     if (!res.ok) return null;
     const hit = (await res.json())?.[0];
     if (!hit) return null;
-    return { lat: parseFloat(hit.lat), lng: parseFloat(hit.lon) };
+    const point = { lat: parseFloat(hit.lat), lng: parseFloat(hit.lon) };
+    return inProvince(point) ? point : null;
   } catch {
     return null;
   }

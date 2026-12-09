@@ -1,15 +1,13 @@
 /**
- * Tiempo estimado de llegada por carretera usando el router público de
- * OpenStreetMap (OSRM). Gratis y sin API key, igual que los mapas.
- * Devuelve { minutes, km } o null si el servicio no responde.
+ * Geocodificación de direcciones y tiempo estimado de llegada por carretera.
+ * La ruta sale del router público de OpenStreetMap (OSRM), gratis y sin clave.
  */
-// Zona de servicio: bounding box de Albacete capital
-const ZONE = { latMin: 38.945, latMax: 39.03, lngMin: -1.91, lngMax: -1.81 };
-const inZone = ({ lat, lng }) => lat >= ZONE.latMin && lat <= ZONE.latMax && lng >= ZONE.lngMin && lng <= ZONE.lngMax;
+import { GOOGLE_KEY, PROVINCE, USER_AGENT, fetchWithTimeout, inProvince, isVague } from "./google";
 
 /**
- * Geocodifica una dirección de Albacete capital. Primario: Photon (OSM, gratis,
- * CORS abierto y sin restricciones de User-Agent). Respaldo: Nominatim.
+ * Geocodifica una dirección de la provincia de Albacete (capital, Villarrobledo…).
+ * Primario: Google Geocoding (si hay clave). Respaldos: Photon y Nominatim,
+ * con un User-Agent propio (con el de React Native responden 403).
  * Devuelve { lat, lng } o null. Uso ligero: una vez por pedido, con caché del caller.
  */
 export async function geocodeAlbacete(address) {
@@ -17,15 +15,41 @@ export async function geocodeAlbacete(address) {
   // Evitar "..., Albacete, Albacete": solo añadimos la ciudad si no está ya.
   const q = /albacete/i.test(address) ? address : `${address}, Albacete`;
 
+  if (GOOGLE_KEY) {
+    try {
+      const bounds = `${PROVINCE.latMin},${PROVINCE.lngMin}|${PROVINCE.latMax},${PROVINCE.lngMax}`;
+      const res = await fetchWithTimeout(
+        `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}` +
+          `&key=${encodeURIComponent(GOOGLE_KEY)}&language=es&region=es` +
+          `&components=${encodeURIComponent("country:ES")}&bounds=${encodeURIComponent(bounds)}`,
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.status === "OK") {
+          for (const r of data.results || []) {
+            // El centro del pueblo o de la provincia no vale como destino.
+            if (isVague(r.types)) continue;
+            const { lat, lng } = r.geometry?.location || {};
+            if (inProvince({ lat, lng })) return { lat, lng };
+          }
+        }
+      }
+    } catch {
+      /* probar respaldo */
+    }
+  }
+
   try {
-    const res = await fetch(
-      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=3&lat=38.9943&lon=-1.8585&lang=default`
+    const bbox = `${PROVINCE.lngMin},${PROVINCE.latMin},${PROVINCE.lngMax},${PROVINCE.latMax}`;
+    const res = await fetchWithTimeout(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=3&lat=38.9943&lon=-1.8585&bbox=${bbox}&lang=default`,
+      { headers: { "User-Agent": USER_AGENT } },
     );
     if (res.ok) {
       const data = await res.json();
       for (const f of data?.features || []) {
         const [lng, lat] = f.geometry?.coordinates || [];
-        if (lat && inZone({ lat, lng })) return { lat, lng };
+        if (inProvince({ lat, lng })) return { lat, lng };
       }
     }
   } catch {
@@ -33,14 +57,16 @@ export async function geocodeAlbacete(address) {
   }
 
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q + ", España")}&format=json&limit=1&countrycodes=es&viewbox=-1.91,39.03,-1.81,38.945&bounded=1`,
-      { headers: { Accept: "application/json" } }
+    const viewbox = `${PROVINCE.lngMin},${PROVINCE.latMax},${PROVINCE.lngMax},${PROVINCE.latMin}`;
+    const res = await fetchWithTimeout(
+      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q + ", España")}&format=json&limit=1&countrycodes=es&viewbox=${viewbox}&bounded=1`,
+      { headers: { Accept: "application/json", "User-Agent": USER_AGENT } },
     );
     if (!res.ok) return null;
     const hit = (await res.json())?.[0];
     if (!hit) return null;
-    return { lat: parseFloat(hit.lat), lng: parseFloat(hit.lon) };
+    const point = { lat: parseFloat(hit.lat), lng: parseFloat(hit.lon) };
+    return inProvince(point) ? point : null;
   } catch {
     return null;
   }
