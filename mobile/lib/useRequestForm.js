@@ -257,36 +257,50 @@ export function useRequestForm({ user } = {}) {
   );
 
   /**
-   * Distancia y coordenadas reales por carretera (OSRM). Si falla la
-   * geocodificación se guarda null y el pedido sigue: la distancia es
-   * informativa, nunca decide el precio.
+   * Distancia y coordenadas reales por carretera (OSRM). Cada punta se guarda
+   * por su cuenta: si una no se puede ubicar, la otra NO se pierde (sin
+   * coordenadas el mapa del conductor no tiene a dónde ir). La distancia solo
+   * sale con las dos; si no, null y el pedido sigue: es informativa, nunca
+   * decide el precio.
    */
   const computeRoute = useCallback(async () => {
-    if (!form.origin_address || !form.destination_address) return null;
-    try {
-      // Si la dirección se eligió del autocompletado ya tenemos sus coordenadas
-      // exactas; volver a geocodificar el texto solo añadiría una petición y la
-      // posibilidad de acertar peor.
-      const [from, to] = await Promise.all([
-        form.origin_lat ? { lat: form.origin_lat, lng: form.origin_lng } : geocodeAlbacete(form.origin_address),
-        form.destination_lat
-          ? { lat: form.destination_lat, lng: form.destination_lng }
-          : geocodeAlbacete(form.destination_address),
-      ]);
-      if (!from || !to) return null;
-      const route = await fetchRouteEta(from, to);
-      const patch = {
-        distance_km: route?.km ?? null,
-        origin_lat: from.lat,
-        origin_lng: from.lng,
-        destination_lat: to.lat,
-        destination_lng: to.lng,
-      };
-      setForm(prev => ({ ...prev, ...patch }));
-      return patch;
-    } catch {
-      return null;
+    if (!form.origin_address && !form.destination_address) return null;
+    // Si la dirección se eligió del autocompletado, del mapa o de las
+    // recientes ya tenemos sus coordenadas exactas: mandan sobre volver a
+    // geocodificar el texto (una petición más y la posibilidad de acertar peor).
+    const known = (lat, lng) => (lat && lng ? { lat, lng } : null);
+    const locate = async (coords, address) => {
+      if (coords) return coords;
+      if (!address) return null;
+      try {
+        return await geocodeAlbacete(address);
+      } catch {
+        return null;
+      }
+    };
+    const [from, to] = await Promise.all([
+      locate(known(form.origin_lat, form.origin_lng), form.origin_address),
+      locate(known(form.destination_lat, form.destination_lng), form.destination_address),
+    ]);
+    if (!from && !to) return null;
+
+    let km = null;
+    if (from && to) {
+      try {
+        km = (await fetchRouteEta(from, to))?.km ?? null;
+      } catch {
+        km = null;
+      }
     }
+    const patch = {
+      distance_km: km,
+      origin_lat: from?.lat ?? null,
+      origin_lng: from?.lng ?? null,
+      destination_lat: to?.lat ?? null,
+      destination_lng: to?.lng ?? null,
+    };
+    setForm(prev => ({ ...prev, ...patch }));
+    return patch;
   }, [
     form.origin_address,
     form.destination_address,
@@ -423,8 +437,13 @@ export function useRequestForm({ user } = {}) {
       status: scheduledAt ? "scheduled" : "pending",
       ...(scheduledAt ? { scheduled_at: scheduledAt.toISOString() } : {}),
       payment_status: "pending",
-      distance_km: (route?.distance_km ?? form.distance_km) || null,
-      ...(route || {}),
+      distance_km: (route ? route.distance_km : form.distance_km) || null,
+      // Siempre las cuatro, con lo que se tenga: lo recién calculado o lo que
+      // ya traía el formulario. Antes, si la ruta fallaba, se perdían todas.
+      origin_lat: route?.origin_lat ?? form.origin_lat ?? null,
+      origin_lng: route?.origin_lng ?? form.origin_lng ?? null,
+      destination_lat: route?.destination_lat ?? form.destination_lat ?? null,
+      destination_lng: route?.destination_lng ?? form.destination_lng ?? null,
     };
 
     const { data, error } = await supabase
