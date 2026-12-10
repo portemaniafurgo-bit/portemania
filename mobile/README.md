@@ -47,7 +47,7 @@ npx expo start --dev-client
 ```
 
 ⚠️ **Expo Go no sirve.** La app usa módulos nativos (ubicación en segundo plano,
-notificaciones, Stripe, MapLibre), así que hace falta una *development build*:
+notificaciones, Stripe, mapas de Google), así que hace falta una *development build*:
 
 ```bash
 npx eas login          # cuenta Expo del negocio
@@ -98,11 +98,13 @@ theme.js             colores y tipografías de la web, en hex
 - **`.npmrc` fija `legacy-peer-deps`**: expo-router arrastra dependencias web
   que piden una versión de react distinta a la del SDK. Sin eso, `npm install`
   falla.
-- **Mapas gratis**: MapLibre con tiles de OpenStreetMap, sin API keys, igual que
-  la web. No introducir Google Maps (de pago). Ojo: **MapLibre v11 cambió la API
-  entera** — es `Map`/`Marker`/`GeoJSONSource`, no `MapView`/`PointAnnotation`.
+- **Mapas: Google Maps** (react-native-maps) en Android, con la clave de
+  `EXPO_PUBLIC_GOOGLE_MAPS_KEY` que `app.config.js` mete en el AndroidManifest
+  (plugin de react-native-maps). En iPhone, el mapa de Apple (no hay clave de
+  iOS). La ruta, de la Routes API de Google y, si falla, de OSRM. Ver
+  docs/GOOGLE-MAPS.md.
 - **Orden de las coordenadas**: `eta.js` las devuelve como `[lat, lng]` porque la
-  web usa Leaflet; GeoJSON y MapLibre las quieren como `[lng, lat]`.
+  web usa Leaflet; react-native-maps las quiere como `{ latitude, longitude }`.
 - **Nada de sondeos.** El estado, la posición y el chat van por Realtime. Si
   añades una pantalla viva, suscríbete; no pongas un `setInterval`.
 

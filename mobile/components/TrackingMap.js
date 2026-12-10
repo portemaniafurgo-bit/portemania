@@ -1,73 +1,69 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Dimensions, Pressable, StyleSheet, Text, View } from "react-native";
-import { Camera, GeoJSONSource, Layer, Map, Marker } from "@maplibre/maplibre-react-native";
+import { Dimensions, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused } from "expo-router";
 import { fetchRouteEta, straightLineEta } from "../lib/eta";
 import { distanceToPolyline, glidePlan, lerpPoint } from "../lib/geo";
+import { regionFor } from "../lib/mapRegion";
 import { locationFreshness } from "../lib/orders";
 import { Caption } from "./ui";
 import { colors, radius, spacing } from "../theme";
 
 /**
- * Mapa de seguimiento con MapLibre y tiles de OpenStreetMap: gratis y sin API
- * key, la misma decisión que tomó la web con Leaflet (Google Maps es de pago).
+ * Mapa de seguimiento con Google Maps (react-native-maps). En Android, Google
+ * con la clave de EXPO_PUBLIC_GOOGLE_MAPS_KEY (ver app.config.js); en iPhone,
+ * el mapa de Apple que trae el sistema: no hay clave de Google para iOS.
  *
  * Muestra al conductor, el destino, la ruta por carretera y —lo que la web no
  * tiene— la FRESCURA de la posición: una posición congelada no puede
  * presentarse como si fuera actual.
  */
-/** Latitud → Y de Mercator (radianes), y su inversa. */
-const mercatorY = lat => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
-const mercatorLat = y => (Math.atan(Math.sinh(y)) * 180) / Math.PI;
+const PROVIDER = Platform.OS === "android" ? PROVIDER_GOOGLE : undefined;
 
-/**
- * Centro y zoom que encuadran dos puntos con margen, calculados AQUÍ y no con
- * el `bounds` nativo: en Android, el encuadre por bounds deja su padding
- * pegado a la cámara para siempre (CameraStop.kt aplica builder.padding con
- * el resultado del fit) y con ese padding el pinch-zoom muere — bug real,
- * 31/08/2026, tres tardes de mapa. Con centro+zoom la cámara queda limpia y
- * los gestos intactos.
- *
- * Tiles de 512 px: al zoom z el mundo mide 512·2^z px, tanto en los 360° de
- * longitud como en los 2π de Y de Mercator.
- */
-function fitTwoPoints(a, b, widthPx, heightPx) {
-  const PAD = 70; // margen visual alrededor de la ruta, metido en el cálculo
-  const usableW = Math.max(50, widthPx - PAD * 2);
-  const usableH = Math.max(50, heightPx - PAD * 2);
+// Encuadre de los dos puntos: nunca más cerca que este zoom (el de antes)
+// aunque la furgoneta esté a 30 m de la puerta, ni con menos separación que
+// esta (grados) se usa el encuadre de Google, que acercaría hasta el edificio.
+const MAX_FIT_ZOOM = 16;
+const MIN_FIT_SPAN = 0.003;
 
-  const lngSpan = Math.max(Math.abs(a.lng - b.lng), 0.0005);
-  const ySpan = Math.max(Math.abs(mercatorY(a.lat) - mercatorY(b.lat)), 0.00001);
-
-  const zoomW = Math.log2((360 * usableW) / (512 * lngSpan));
-  const zoomH = Math.log2((2 * Math.PI * usableH) / (512 * ySpan));
-  const zoom = Math.max(1, Math.min(zoomW, zoomH, 16));
-
-  const midY = (mercatorY(a.lat) + mercatorY(b.lat)) / 2;
-  return { center: [(a.lng + b.lng) / 2, mercatorLat(midY)], zoom };
+/** Región aproximada que abarca dos puntos con margen (solo para montar). */
+function regionForTwo(a, b) {
+  return {
+    latitude: (a.lat + b.lat) / 2,
+    longitude: (a.lng + b.lng) / 2,
+    latitudeDelta: Math.max(Math.abs(a.lat - b.lat) * 1.6, 0.005),
+    longitudeDelta: Math.max(Math.abs(a.lng - b.lng) * 1.6, 0.005),
+  };
 }
 
+const toLatLng = ({ lat, lng }) => ({ latitude: lat, longitude: lng });
+
 /**
- * Cuándo se vuelve a pedir la ruta a OSRM (servidor público de demo: no se le
- * puede pedir en cada posición, y antes cada respuesta redibujaba la línea):
+ * Cuándo se vuelve a pedir la ruta (Google Routes y, de respaldo, el servidor
+ * público de OSRM: no se le puede pedir en cada posición, y antes cada
+ * respuesta redibujaba la línea):
  * - al cambiar el destino (de la recogida a la entrega);
  * - si el conductor se aparta más de 150 m de la línea dibujada;
  * - y, aunque vaya por ella, cada 45 s, para recalibrar el tiempo.
  * Nunca dos peticiones a la vez ni con menos de 10 s entre ellas. Mientras
- * llega la nueva, o si OSRM falla, se sigue viendo la anterior.
+ * llega la nueva, o si falla, se sigue viendo la anterior.
  */
 const OFF_ROUTE_M = 150;
 const ROUTE_REFRESH_MS = 45_000;
 const ROUTE_MIN_GAP_MS = 10_000;
-// Sin ninguna ruta buena todavía (OSRM caído), se reintenta cada 15 s.
+// Sin ninguna ruta buena todavía (Google y OSRM caídos), se reintenta cada 15 s.
 const ROUTE_RETRY_MS = 15_000;
-// Una petición sin respuesta en 20 s se da por muerta (eta.js la corta a los
-// 10 s, esto es la red de seguridad) y no bloquea las siguientes.
-const ROUTE_DEAD_MS = 20_000;
+// Una petición sin respuesta en 25 s se da por muerta y no bloquea las
+// siguientes. eta.js corta Google a los 10 s y OSRM a otros 10 s: con los
+// dos colgados son 20 s, y esto es la red de seguridad por encima.
+const ROUTE_DEAD_MS = 25_000;
 // La etiqueta «en vivo / hace N min» se recalcula sola cada 15 s: si dejan de
 // llegar posiciones, tiene que acabar diciéndolo.
 const FRESHNESS_TICK_MS = 15_000;
+
+// Margen (dp) alrededor de la ruta al encuadrar los dos puntos.
+const FIT_PAD = 70;
 
 function timeOf(iso) {
   const ms = iso ? Date.parse(iso) : NaN;
@@ -75,14 +71,31 @@ function timeOf(iso) {
 }
 
 /**
+ * En Android, Google pinta cada marcador hecho con vistas como una FOTO
+ * (bitmap). Con `tracksViewChanges` a true la rehace en cada fotograma, que
+ * cuesta; a false se congela. Pero si se congela desde el primer instante,
+ * el icono (fuente de Ionicons) puede no haber cargado y el pin sale vacío.
+ * Así que: seguir los cambios un momento al montar y cada vez que cambia el
+ * aspecto (`deps`), y luego congelar.
+ */
+function useSettledTracking(deps) {
+  const [tracking, setTracking] = useState(true);
+  useEffect(() => {
+    setTracking(true);
+    const timer = setTimeout(() => setTracking(false), 600);
+    return () => clearTimeout(timer);
+  }, deps);
+  return tracking;
+}
+
+/**
  * La furgoneta, deslizándose de una posición a la siguiente en vez de saltar.
  *
  * Va en su propio componente para que cada fotograma de la animación
- * re-renderice SOLO este marcador, no el mapa entero ni la ruta (cuya fuente
- * GeoJSON se serializa en cada render). En Android el Marker de MapLibre es
- * una vista nativa: cambiarle `lngLat` solo la recoloca sobre el mapa
- * (MLRNMarkerView.setLngLat). Como mucho ~30 repintados por segundo: de sobra
- * para el ojo y la mitad de trabajo en móviles modestos.
+ * re-renderice SOLO este marcador, no el mapa entero ni la ruta. Cambiar la
+ * `coordinate` de un Marker solo lo recoloca sobre el mapa: su dibujo no se
+ * rehace. Como mucho ~30 repintados por segundo: de sobra para el ojo y la
+ * mitad de trabajo en móviles modestos.
  *
  * Sin pegarla a la ruta a propósito: si el GPS dice que va por otra calle, se
  * enseña por donde va.
@@ -102,6 +115,8 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
   const focused = useIsFocused();
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  // El color cambia con la frescura: hay que volver a «fotografiar» el pin.
+  const tracking = useSettledTracking([stale]);
 
   const stop = () => {
     if (frameRef.current != null) globalThis.cancelAnimationFrame(frameRef.current);
@@ -164,7 +179,14 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
   useEffect(() => stop, []);
 
   return (
-    <Marker id="driver" lngLat={[shown.lng, shown.lat]}>
+    <Marker
+      identifier="driver"
+      coordinate={toLatLng(shown)}
+      // Pin redondo: el punto es su centro (Google ancla abajo por defecto).
+      anchor={{ x: 0.5, y: 0.5 }}
+      tracksViewChanges={tracking}
+      zIndex={2}
+    >
       <View style={[styles.driverPin, stale && { backgroundColor: colors.warning }]}>
         <Ionicons name="car" size={18} color="#FFFFFF" />
       </View>
@@ -172,18 +194,28 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
   );
 });
 
-const OSM_STYLE = {
-  version: 8,
-  sources: {
-    osm: {
-      type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: "© OpenStreetMap",
-    },
-  },
-  layers: [{ id: "osm", type: "raster", source: "osm" }],
-};
+/** Recogida (punto morado) o entrega (negro con bandera amarilla). */
+function TargetMarker({ target, targetKind }) {
+  const tracking = useSettledTracking([targetKind]);
+  return (
+    <Marker
+      identifier="target"
+      coordinate={toLatLng(target)}
+      anchor={{ x: 0.5, y: 0.5 }}
+      tracksViewChanges={tracking}
+      zIndex={1}
+    >
+      {/* Canvas 2l: recogida morada, entrega negra con bandera amarilla. */}
+      {targetKind === "pickup" ? (
+        <View style={[styles.targetPin, { backgroundColor: colors.primary }]} />
+      ) : (
+        <View style={styles.dropoffPin}>
+          <Ionicons name="flag" size={12} color={colors.accent} />
+        </View>
+      )}
+    </Marker>
+  );
+}
 
 export default function TrackingMap({
   driverLocation,
@@ -198,28 +230,31 @@ export default function TrackingMap({
   bare = false,
   onInfo,
 }) {
-  // Última ruta BUENA de OSRM hacia el destino actual (null si aún no hay):
+  // Última ruta BUENA hacia el destino actual (null si aún no hay):
   // { coords: [[lat, lng]...], points: [{ lat, lng }...], minutes, km, seconds, meters }.
   const [route, setRoute] = useState(null);
   // Ya se preguntó al menos una vez por este destino: distingue «calculando»
-  // de «OSRM no responde, va la estimación en línea recta».
+  // de «no hay ruta, va la estimación en línea recta».
   const [routeTried, setRouteTried] = useState(false);
   /**
-   * Cámara, con la API REAL de MapLibre v11: la colocación inicial va en
-   * `initialViewState` (se aplica UNA vez al montar) y los reencuadres
-   * posteriores por REF (`fitBounds`/`easeTo`). Nada de props de stop en cada
-   * render: eso re-aplicaba la cámara mientras el usuario pellizcaba.
-   *
-   * (Antes se pasaban `centerCoordinate`/`zoomLevel`/`bounds:{ne,sw}`, que son
-   * de la v10: la v11 los ignoraba —por eso el mapa salía sin encuadrar— y el
-   * objeto de bounds mal formado tumbaba el lado nativo al hacer zoom,
-   * pantalla negra incluida. Bug real, 31/08/2026.)
+   * Cámara: la colocación inicial va en `initialRegion` (se aplica UNA vez al
+   * montar) y los reencuadres posteriores por REF (`fitToCoordinates` /
+   * `animateToRegion`). Nunca una región controlada por props: re-aplicaría
+   * la cámara mientras el usuario pellizca.
    */
   const [initialFrame, setInitialFrame] = useState(null);
-  const cameraRef = useRef(null);
+  const mapRef = useRef(null);
+  const mapReadyRef = useRef(false);
   // Ancho real del mapa (para el cálculo del zoom); mientras no se mida, el
   // de la pantalla, que es su caso habitual.
   const [mapWidth, setMapWidth] = useState(Dimensions.get("window").width);
+
+  // Mini-mapa de las ofertas (112 px, sin conductor): solo una foto del
+  // punto de recogida. En Android, «modo ligero» de Google (una imagen, no un
+  // mapa vivo: barato en una lista de tarjetas) y, en los dos sistemas, sin
+  // gestos ni toques: la tarjeta tiene que seguir siendo pulsable y la lista
+  // desplazable.
+  const mini = !driverLocation && height < 200;
 
   // Lo último conocido, en refs: decidir si toca pedir ruta no debe rehacer
   // efectos ni cerrar sobre valores viejos.
@@ -265,7 +300,7 @@ export default function TrackingMap({
         if (!mountedRef.current || id !== st.reqId) return;
         st.inFlight = false;
         setRouteTried(true);
-        // La recta de respaldo (OSRM caído) nunca sustituye a una ruta buena.
+        // La recta de respaldo nunca sustituye a una ruta buena.
         if (result && !result.approximate && result.coords?.length > 1) {
           const next = { ...result, points: result.coords.map(([lat, lng]) => ({ lat, lng })) };
           routeRef.current = next;
@@ -321,9 +356,9 @@ export default function TrackingMap({
   /**
    * Tiempo y distancia que QUEDAN. Con ruta buena, se proyecta la posición
    * sobre ella y se descuenta lo ya recorrido (en proporción a lo que dijo
-   * OSRM): el texto baja con cada posición sin volver a preguntar. Sin ruta
-   * tras haberlo intentado, la estimación en línea recta de siempre; y antes
-   * del primer intento, nada («Calculando ruta…»).
+   * el router): el texto baja con cada posición sin volver a preguntar. Sin
+   * ruta tras haberlo intentado, la estimación en línea recta de siempre; y
+   * antes del primer intento, nada («Calculando ruta…»).
    */
   const routeInfo = useMemo(() => {
     if (!driverLocation?.lat || !target?.lat) return null;
@@ -344,88 +379,89 @@ export default function TrackingMap({
   }, [route, routeTried, driverLocation?.lat, driverLocation?.lng, target?.lat, target?.lng]);
 
   // ETA y frescura para la hoja de encima, en cada posición y cada tic (antes
-  // solo al responder OSRM: con peticiones espaciadas se quedarían viejas).
+  // solo al responder el router: con peticiones espaciadas se quedarían viejas).
   useEffect(() => {
     onInfo?.({ route: routeInfo, freshness });
   }, [routeInfo, freshness]);
 
   /**
-   * Línea de la ruta. `eta.js` devuelve [lat, lng] porque la web usa Leaflet;
-   * GeoJSON (y por tanto MapLibre) las quiere al revés. Sin ruta buena
+   * Línea de la ruta. `eta.js` devuelve [lat, lng] (la web usa Leaflet);
+   * react-native-maps las quiere como { latitude, longitude }. Sin ruta buena
    * todavía, una recta a trazos de la furgoneta al destino: ver solo el
    * vehículo suelto no dice nada, y una línea aproximada ya orienta. La ruta
    * buena no se recorta por detrás: la furgoneta se desliza con unos segundos
    * de retraso y un recorte al último fix la dejaría fuera de su línea.
    */
-  const routedFeature = useMemo(
-    () =>
-      route
-        ? {
-            type: "Feature",
-            properties: {},
-            geometry: { type: "LineString", coordinates: route.coords.map(([lat, lng]) => [lng, lat]) },
-          }
-        : null,
-    [route],
-  );
-  const straightFeature = useMemo(
+  const routedCoords = useMemo(() => (route ? route.coords.map(([lat, lng]) => ({ latitude: lat, longitude: lng })) : null), [route]);
+  const straightCoords = useMemo(
     () =>
       !route && driverLocation?.lat && target?.lat
-        ? {
-            type: "Feature",
-            properties: {},
-            geometry: {
-              type: "LineString",
-              coordinates: [
-                [driverLocation.lng, driverLocation.lat],
-                [target.lng, target.lat],
-              ],
-            },
-          }
+        ? [toLatLng(driverLocation), toLatLng(target)]
         : null,
     [route, driverLocation?.lat, driverLocation?.lng, target?.lat, target?.lng],
   );
-  const routeFeature = routedFeature || straightFeature;
-  const approximate = !routedFeature;
 
   const center = driverLocation || target;
 
-  /**
-   * Encuadre: con la furgoneta Y el destino, centro y zoom que abarcan los
-   * dos (la ruta entera, de punta a punta); con uno solo, zoom de calle sobre
-   * ese punto. SIEMPRE centro+zoom, nunca el bounds nativo: ver fitTwoPoints.
-   */
-  const frameFor = () => {
+  /** Encuadre por ref: con los dos puntos, los abarca; con uno, zoom de calle. */
+  const applyFrame = (animated = true) => {
+    const map = mapRef.current;
+    if (!map || !mapReadyRef.current) return;
     if (driverLocation?.lat && target?.lat) {
-      return fitTwoPoints(driverLocation, target, mapWidth, height);
+      const near =
+        Math.abs(driverLocation.lat - target.lat) < MIN_FIT_SPAN &&
+        Math.abs(driverLocation.lng - target.lng) < MIN_FIT_SPAN;
+      if (near) {
+        const mid = { lat: (driverLocation.lat + target.lat) / 2, lng: (driverLocation.lng + target.lng) / 2 };
+        map.animateToRegion(regionFor(mid, MAX_FIT_ZOOM, mapWidth, height), animated ? 600 : 0);
+        return;
+      }
+      // El margen nunca más de un cuarto del alto: en un mapa bajo, 70 dp por
+      // arriba y por abajo dejarían sin sitio para la ruta.
+      const pad = Math.min(FIT_PAD, Math.floor(height / 4), Math.floor(mapWidth / 4));
+      map.fitToCoordinates([toLatLng(driverLocation), toLatLng(target)], {
+        edgePadding: { top: pad, right: pad, bottom: pad, left: pad },
+        animated,
+      });
+      return;
     }
     const point = driverLocation || target;
-    return point?.lat ? { center: [point.lng, point.lat], zoom: 15 } : null;
-  };
-
-  /** Aplica un encuadre por ref: lo único que mueve la cámara tras montar. */
-  const applyFrame = frame => {
-    if (!frame || !cameraRef.current) return;
-    cameraRef.current.easeTo({ center: frame.center, zoom: frame.zoom, duration: 600 });
+    if (point?.lat) map.animateToRegion(regionFor(point, 15, mapWidth, height), animated ? 600 : 0);
   };
 
   // Colocación inicial (una sola vez); y si el segundo punto llega DESPUÉS de
   // montar (el GPS suele tardar más que el destino), un único reencuadre.
   const framedBoth = useRef(false);
+  // Mapa nuevo (al pasar de mini a completo se monta otro): hasta su
+  // onMapReady no se le puede mover la cámara, y el encuadre de los dos
+  // puntos lo hará él al estar listo.
+  useEffect(() => {
+    mapReadyRef.current = false;
+    framedBoth.current = false;
+  }, [mini]);
   useEffect(() => {
     const both = !!(driverLocation?.lat && target?.lat);
     if (!initialFrame) {
-      const frame = frameFor();
-      if (!frame) return;
-      if (both) framedBoth.current = true;
-      setInitialFrame(frame);
+      const point = driverLocation || target;
+      if (!point?.lat) return;
+      // Con los dos puntos, una región aproximada para montar; el encuadre
+      // fino (fitToCoordinates) se hace en cuanto el mapa está listo.
+      setInitialFrame(both ? regionForTwo(driverLocation, target) : regionFor(point, 15, mapWidth, height));
       return;
     }
-    if (both && !framedBoth.current) {
+    if (both && !framedBoth.current && mapReadyRef.current) {
       framedBoth.current = true;
-      applyFrame(frameFor());
+      applyFrame(true);
     }
   }, [initialFrame, driverLocation?.lat, driverLocation?.lng, target?.lat, target?.lng]);
+
+  const onMapReady = () => {
+    mapReadyRef.current = true;
+    if (driverLocation?.lat && target?.lat && !framedBoth.current) {
+      framedBoth.current = true;
+      applyFrame(false);
+    }
+  };
 
   if (!center?.lat) {
     return (
@@ -446,65 +482,71 @@ export default function TrackingMap({
       >
         {/* Sin encuadre todavía no se pinta: montar el mapa sin coordenadas es
             justo lo que enseñaba el planisferio. */}
-        {/* dragPan EXPLÍCITO y no por defecto: en Android, el mapa solo pide
-            al ScrollView padre «no me interceptes los dedos» cuando
-            scrollEnabled es true, y ese valor nativo arranca en null — sin el
-            prop, cada pellizco se lo disputaba el scroll de la página y el
-            zoom iba a trompicones (bug real, 31/08/2026). */}
         {!initialFrame ? null : (
-        <Map style={{ flex: 1 }} mapStyle={OSM_STYLE} logo={false} dragPan touchZoom>
-          {/* La posición inicial va SOLO en initialViewState (se aplica una
-              vez); después la cámara es del usuario y solo el botón «centrar»
-              (o la llegada del segundo punto) la mueve, por ref. */}
-          <Camera ref={cameraRef} initialViewState={initialFrame} />
+          <View style={{ flex: 1 }} pointerEvents={mini ? "none" : "auto"}>
+            <MapView
+              // El modo ligero solo se puede elegir al crear el mapa: si el
+              // mapa deja de ser «mini» (llega el conductor), se monta de nuevo.
+              key={mini ? "mini" : "full"}
+              ref={mapRef}
+              provider={PROVIDER}
+              style={{ flex: 1 }}
+              initialRegion={initialFrame}
+              onMapReady={onMapReady}
+              liteMode={mini && Platform.OS === "android"}
+              // scrollEnabled EXPLÍCITO: en Android, react-native-maps pide al
+              // ScrollView padre «no me interceptes los dedos» al tocar el
+              // mapa solo si el arrastre está activo. Así, dentro del scroll
+              // de la página se puede arrastrar y pellizcar el mapa (el mismo
+              // arreglo que tenía el mapa anterior, bug real del 31/08/2026).
+              scrollEnabled={!mini}
+              zoomEnabled={!mini}
+              rotateEnabled={false}
+              pitchEnabled={false}
+              toolbarEnabled={false}
+              moveOnMarkerPress={false}
+              showsMyLocationButton={false}
+            >
+              {/* Dos líneas distintas (cada una con su key) y no una que cambia
+                  de estilo: así los trazos de la recta no se quedan pegados a
+                  la ruta buena (bug real con el mapa anterior, 10/12/2026). */}
+              {routedCoords ? (
+                <Polyline
+                  key="route-good"
+                  coordinates={routedCoords}
+                  strokeColor={colors.primary}
+                  strokeWidth={6}
+                  lineCap="round"
+                  lineJoin="round"
+                  zIndex={1}
+                />
+              ) : straightCoords ? (
+                <Polyline
+                  key="route-straight"
+                  coordinates={straightCoords}
+                  // Más clara y a trazos: se tiene que ver que es aproximada.
+                  strokeColor={`${colors.primary}8C`}
+                  strokeWidth={3}
+                  lineDashPattern={[8, 8]}
+                  zIndex={1}
+                />
+              ) : null}
 
-          {routeFeature ? (
-            <GeoJSONSource id="route" data={routeFeature}>
-              <Layer
-                id="routeLine"
-                type="line"
-                layout={{ "line-cap": "round", "line-join": "round" }}
-                paint={{
-                  "line-color": colors.primary,
-                  "line-width": approximate ? 3 : 6,
-                  "line-opacity": approximate ? 0.55 : 0.9,
-                  // La recta va a trazos para que se vea que es aproximada.
-                  // Valor SIEMPRE presente: si se quita la propiedad, MapLibre
-                  // conserva los trazos de antes y la ruta buena salía
-                  // discontinua (bug real, 10/12/2026). [1, 0] = continua.
-                  "line-dasharray": approximate ? [2, 2] : [1, 0],
-                }}
-              />
-            </GeoJSONSource>
-          ) : null}
+              {target?.lat ? <TargetMarker target={target} targetKind={targetKind} /> : null}
 
-          {target?.lat ? (
-            <Marker id="target" lngLat={[target.lng, target.lat]}>
-              {/* Canvas 2l: recogida morada, entrega negra con bandera amarilla. */}
-              {targetKind === "pickup" ? (
-                <View style={[styles.targetPin, { backgroundColor: colors.primary }]} />
-              ) : (
-                <View style={styles.dropoffPin}>
-                  <Ionicons name="flag" size={12} color={colors.accent} />
-                </View>
-              )}
-            </Marker>
-          ) : null}
-
-          {driverLocation ? <DriverMarker position={driverLocation} stale={!freshness?.fresh} /> : null}
-        </Map>
+              {driverLocation ? <DriverMarker position={driverLocation} stale={!freshness?.fresh} /> : null}
+            </MapView>
+          </View>
         )}
 
         {/* Centrar: el mapa se mueve y se hace zoom con los dedos, así que
-            hace falta una forma de volver a lo importante. */}
-        <Pressable
-          onPress={() => applyFrame(frameFor())}
-          style={styles.recenterButton}
-          hitSlop={8}
-        >
-          <Ionicons name="locate" size={18} color={colors.primary} />
-        </Pressable>
-
+            hace falta una forma de volver a lo importante. En el mini-mapa,
+            que no se mueve, no hace falta. */}
+        {!mini ? (
+          <Pressable onPress={() => applyFrame(true)} style={styles.recenterButton} hitSlop={8}>
+            <Ionicons name="locate" size={18} color={colors.primary} />
+          </Pressable>
+        ) : null}
       </View>
 
       {freshness && !bare ? (
