@@ -463,12 +463,16 @@ export default function TrackingMap({
               <Layer
                 id="routeLine"
                 type="line"
+                layout={{ "line-cap": "round", "line-join": "round" }}
                 paint={{
                   "line-color": colors.primary,
-                  "line-width": approximate ? 3 : 5,
+                  "line-width": approximate ? 3 : 6,
                   "line-opacity": approximate ? 0.55 : 0.9,
                   // La recta va a trazos para que se vea que es aproximada.
-                  ...(approximate ? { "line-dasharray": [2, 2] } : {}),
+                  // Valor SIEMPRE presente: si se quita la propiedad, MapLibre
+                  // conserva los trazos de antes y la ruta buena salía
+                  // discontinua (bug real, 10/12/2026). [1, 0] = continua.
+                  "line-dasharray": approximate ? [2, 2] : [1, 0],
                 }}
               />
             </GeoJSONSource>
