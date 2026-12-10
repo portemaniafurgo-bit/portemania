@@ -1,8 +1,9 @@
 /**
  * Geocodificación de direcciones y tiempo estimado de llegada por carretera.
- * La ruta sale del router público de OpenStreetMap (OSRM), gratis y sin clave.
+ * La ruta sale de la Routes API de Google si la app lleva clave; si no, o si
+ * Google falla, del router público de OpenStreetMap (OSRM), gratis y sin clave.
  */
-import { GOOGLE_KEY, PROVINCE, USER_AGENT, fetchWithTimeout, inProvince, isVague } from "./google";
+import { GOOGLE_KEY, PROVINCE, USER_AGENT, decodePolyline, fetchWithTimeout, inProvince, isVague } from "./google";
 
 /**
  * Geocodifica una dirección de la provincia de Albacete (capital, Villarrobledo…).
@@ -72,8 +73,60 @@ export async function geocodeAlbacete(address) {
   }
 }
 
+/**
+ * Ruta por carretera con la Routes API de Google (computeRoutes). Devuelve la
+ * misma forma que la de OSRM, o null si no hay clave o falla (y entonces se
+ * prueba OSRM). Sin tráfico (TRAFFIC_UNAWARE): es la tarifa básica y basta
+ * para el tiempo estimado; el recálculo cada 45 s ya corrige la marcha.
+ */
+async function googleRoute(from, to) {
+  if (!GOOGLE_KEY) return null;
+  try {
+    const res = await fetchWithTimeout(
+      "https://routes.googleapis.com/directions/v2:computeRoutes",
+      {
+        method: "POST",
+        headers: {
+          "X-Goog-Api-Key": GOOGLE_KEY,
+          "Content-Type": "application/json",
+          // Solo lo que se usa: Google factura según los campos pedidos.
+          "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline",
+        },
+        body: JSON.stringify({
+          origin: { location: { latLng: { latitude: from.lat, longitude: from.lng } } },
+          destination: { location: { latLng: { latitude: to.lat, longitude: to.lng } } },
+          travelMode: "DRIVE",
+          routingPreference: "TRAFFIC_UNAWARE",
+          languageCode: "es",
+        }),
+      },
+      10_000,
+    );
+    if (!res.ok) return null;
+    const route = (await res.json())?.routes?.[0];
+    if (!route) return null;
+    // La duración llega como texto: "123s".
+    const seconds = parseFloat(String(route.duration ?? "").replace(/s$/, ""));
+    const meters = Number(route.distanceMeters);
+    const coords = decodePolyline(route.polyline?.encodedPolyline);
+    if (!Number.isFinite(seconds) || !Number.isFinite(meters) || coords.length < 2) return null;
+    return {
+      minutes: Math.max(1, Math.round(seconds / 60)),
+      km: Math.round(meters / 100) / 10,
+      seconds,
+      meters,
+      coords,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchRouteEta(from, to) {
   if (!from?.lat || !from?.lng || !to?.lat || !to?.lng) return null;
+  // Primero Google (si hay clave); si no responde bien, OSRM como siempre.
+  const fromGoogle = await googleRoute(from, to);
+  if (fromGoogle) return fromGoogle;
   // React Native no pone tiempo límite a fetch: un servidor de demo colgado
   // dejaría la petición abierta para siempre. A los 10 s se corta y va la
   // estimación en línea recta (el catch de abajo).

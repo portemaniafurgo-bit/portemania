@@ -257,7 +257,8 @@ export function useRequestForm({ user } = {}) {
   );
 
   /**
-   * Distancia y coordenadas reales por carretera (OSRM). Cada punta se guarda
+   * Distancia y coordenadas reales por carretera (Google Routes u OSRM, ver
+   * fetchRouteEta). Cada punta se guarda
    * por su cuenta: si una no se puede ubicar, la otra NO se pierde (sin
    * coordenadas el mapa del conductor no tiene a dónde ir). La distancia solo
    * sale con las dos; si no, null y el pedido sigue: es informativa, nunca

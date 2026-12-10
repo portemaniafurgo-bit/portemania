@@ -109,3 +109,38 @@ export function newSessionToken() {
     return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
   });
 }
+
+/**
+ * Decodifica una polilínea codificada de Google (el «encoded polyline
+ * algorithm format»: cada coordenada es la diferencia con la anterior, ×1e5,
+ * en trozos de 5 bits) y devuelve [[lat, lng]...], la misma forma que usa
+ * eta.js para las rutas.
+ */
+export function decodePolyline(encoded) {
+  const coords = [];
+  if (typeof encoded !== "string" || !encoded) return coords;
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+  const next = () => {
+    let result = 0;
+    let shift = 0;
+    let byte;
+    do {
+      if (index >= encoded.length) return null; // cadena cortada
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    return result & 1 ? ~(result >> 1) : result >> 1;
+  };
+  while (index < encoded.length) {
+    const dLat = next();
+    const dLng = next();
+    if (dLat == null || dLng == null) break;
+    lat += dLat;
+    lng += dLng;
+    coords.push([lat / 1e5, lng / 1e5]);
+  }
+  return coords;
+}
