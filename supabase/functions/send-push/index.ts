@@ -102,6 +102,50 @@ async function tokensFor(admin: Admin, userIds: string[]): Promise<string[]> {
  */
 type PushOptions = { tag?: string; collapseId?: string };
 
+/** Etiqueta común de los avisos de fase de un pedido (ver PushOptions). */
+function statusTag(orderId: string): PushOptions {
+  const key = `order-status-${orderId}`;
+  return { tag: key, collapseId: key };
+}
+
+type PhaseOrder = {
+  status?: string | null;
+  arrived_pickup_at?: string | null;
+  to_destination_at?: string | null;
+  arrived_dropoff_at?: string | null;
+};
+
+/**
+ * Título y texto del aviso al cliente según la fase REAL del servicio. Son las
+ * seis fases del conductor (0021) contadas al cliente:
+ *   Iniciar viaje            → «Conductor en camino»   (in_transit)
+ *   He llegado (recogida)    → «Tu conductor ha llegado» (arrived_pickup_at)
+ *   Carga recogida           → «Carga recogida»        (picked_up)
+ *   Iniciar viaje a destino  → «Camino de la entrega»  (to_destination_at)
+ *   He llegado (entrega)     → «Ha llegado con la carga» (arrived_dropoff_at)
+ *   Trabajo finalizado       → «Servicio completado»   (delivered)
+ * Copia de la regla de `clientPhase` en mobile/lib/phases.js.
+ */
+function clientPhaseText(order: PhaseOrder): [string, string] | null {
+  switch (order.status) {
+    case "in_transit":
+      return order.arrived_pickup_at
+        ? ["Tu conductor ha llegado", "Ya está en el punto de recogida."]
+        : ["Conductor en camino", "Va hacia el punto de recogida."];
+    case "picked_up":
+      if (order.arrived_dropoff_at) {
+        return ["Tu conductor ha llegado con la carga", "Ya está en el punto de entrega."];
+      }
+      return order.to_destination_at
+        ? ["Camino de la entrega", "Tu conductor va hacia el punto de entrega con la carga."]
+        : ["Carga recogida", "Tu conductor ya tiene la carga. En breve sale hacia la entrega."];
+    case "delivered":
+      return ["Servicio completado", "Tu carga ya está entregada. ¿Nos dejas tu valoración?"];
+    default:
+      return null;
+  }
+}
+
 /** Envía en lotes de 100 (límite de Expo) y limpia los tokens muertos. */
 async function push(
   admin: Admin,
@@ -302,7 +346,7 @@ Deno.serve(async (req: Request) => {
   const { data: order } = await admin
     .from("transport_requests")
     .select(
-      "id, status, created_by_id, driver_id, client_name, service_type, vehicle_type, origin_address, destination_address, estimated_price, proposed_price, agreed_start_at, agreed_start_status",
+      "id, status, created_by_id, driver_id, client_name, service_type, vehicle_type, origin_address, destination_address, estimated_price, proposed_price, agreed_start_at, agreed_start_status, arrived_pickup_at, to_destination_at, arrived_dropoff_at",
     )
     .eq("id", body.order_id)
     .single();
@@ -369,9 +413,11 @@ Deno.serve(async (req: Request) => {
         admin,
         await tokensFor(admin, clientUserId(order)),
         "Conductor asignado",
-        `${driver?.full_name || "Tu conductor"} va de camino a la recogida.`,
+        // Aceptar no es salir: «va de camino» lo dice el aviso de «Iniciar viaje».
+        `${driver?.full_name || "Tu conductor"} ha aceptado tu servicio. Te avisaremos cuando salga hacia la recogida.`,
         data,
         CHANNEL_STATUS,
+        statusTag(order.id),
       );
       const toDriver = await push(
         admin,
@@ -489,6 +535,14 @@ Deno.serve(async (req: Request) => {
       // prepara nada sino que la recibe. Misma regla que la pantalla del
       // conductor (accepted/in_transit = recogida, picked_up = entrega).
       const atDestination = order.status === "picked_up";
+      // Si el conductor YA pulsó «He llegado» en esa punta, el aviso de
+      // «está llegando» llegaría tarde y confundiría: no se manda.
+      if (atDestination ? order.arrived_dropoff_at : order.arrived_pickup_at) {
+        return json({ sent: 0, skipped: "el conductor ya ha llegado" });
+      }
+      if (!["accepted", "in_transit", "picked_up"].includes(order.status)) {
+        return json({ sent: 0, skipped: `estado ${order.status} sin aviso de llegada` });
+      }
       const tokens = await tokensFor(admin, clientUserId(order));
       return json(
         await push(
@@ -500,24 +554,26 @@ Deno.serve(async (req: Request) => {
             : "Está a menos de 100 metros. Prepara la carga.",
           data,
           CHANNEL_STATUS,
+          statusTag(order.id),
         ),
       );
     }
 
     // ---------- Cambio de estado → cliente ----------
     case "status_changed": {
-      const texts: Record<string, [string, string]> = {
-        in_transit: ["Conductor en camino", "Ya va hacia el punto de recogida."],
-        picked_up: ["Carga recogida", "Tu envío va camino de la entrega."],
-        delivered: ["Servicio completado", "¿Nos dejas tu valoración?"],
-      };
-      const t = texts[order.status];
-      // El estado lo lee el servidor del pedido, no lo dice el llamante: si no
-      // corresponde a un aviso, no se manda nada.
+      // La FASE la lee el servidor del pedido (estado + marcas de tiempo de
+      // 0021), no la dice el llamante. Antes solo miraba el estado, y el
+      // conductor tiene seis pasos para tres estados: al pulsar «He llegado»
+      // en la recogida el cliente volvía a leer «va hacia el punto de
+      // recogida», y al llegar a la entrega, «carga recogida».
+      const t = clientPhaseText(order);
       if (!t) return json({ sent: 0, skipped: `estado ${order.status} sin aviso` });
 
       const tokens = await tokensFor(admin, clientUserId(order));
-      return json(await push(admin, tokens, t[0], t[1], data, CHANNEL_STATUS));
+      // Misma etiqueta para todos los avisos de fase de este pedido: el nuevo
+      // SUSTITUYE al anterior en la bandeja del móvil, así nunca queda a la
+      // vista uno viejo («va hacia la recogida») encima del real.
+      return json(await push(admin, tokens, t[0], t[1], data, CHANNEL_STATUS, statusTag(order.id)));
     }
 
     // ---------- Mensaje de chat → la otra parte ----------

@@ -39,6 +39,14 @@ function regionForTwo(a, b) {
 
 const toLatLng = ({ lat, lng }) => ({ latitude: lat, longitude: lng });
 
+// Furgoneta (morada en vivo, naranja si la posición es vieja). Metro elige
+// @2x/@3x según la pantalla.
+const VAN_PIN = require("../assets/map/van-pin.png");
+const VAN_PIN_STALE = require("../assets/map/van-pin-stale.png");
+// Canvas 2l: recogida morada, entrega negra con bandera amarilla.
+const PICKUP_PIN = require("../assets/map/pickup-pin.png");
+const DROPOFF_PIN = require("../assets/map/dropoff-pin.png");
+
 /**
  * Cuándo se vuelve a pedir la ruta (Google Routes y, de respaldo, el servidor
  * público de OSRM: no se le puede pedir en cada posición, y antes cada
@@ -71,24 +79,6 @@ function timeOf(iso) {
 }
 
 /**
- * En Android, Google pinta cada marcador hecho con vistas como una FOTO
- * (bitmap). Con `tracksViewChanges` a true la rehace en cada fotograma, que
- * cuesta; a false se congela. Pero si se congela desde el primer instante,
- * el icono (fuente de Ionicons) puede no haber cargado y el pin sale vacío.
- * Así que: seguir los cambios un momento al montar y cada vez que cambia el
- * aspecto (`deps`), y luego congelar.
- */
-function useSettledTracking(deps) {
-  const [tracking, setTracking] = useState(true);
-  useEffect(() => {
-    setTracking(true);
-    const timer = setTimeout(() => setTracking(false), 600);
-    return () => clearTimeout(timer);
-  }, deps);
-  return tracking;
-}
-
-/**
  * La furgoneta, deslizándose de una posición a la siguiente en vez de saltar.
  *
  * Va en su propio componente para que cada fotograma de la animación
@@ -115,8 +105,6 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
   const focused = useIsFocused();
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
-  // El color cambia con la frescura: hay que volver a «fotografiar» el pin.
-  const tracking = useSettledTracking([stale]);
 
   const stop = () => {
     if (frameRef.current != null) globalThis.cancelAnimationFrame(frameRef.current);
@@ -178,42 +166,38 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
   // Al desmontar, ni un fotograma más.
   useEffect(() => stop, []);
 
+  // Imagen PNG y no una vista: en Android (nueva arquitectura) Google pinta
+  // los marcadores hechos con vistas como una «foto» y, a veces, la foto sale
+  // vacía o se pierde al moverse: la furgoneta desaparecía y solo quedaba la
+  // línea (bug real, 11-dic-2026). Una imagen la dibuja el propio mapa y no
+  // depende de fuentes de iconos ni de cuándo se congela la vista.
   return (
     <Marker
       identifier="driver"
       coordinate={toLatLng(shown)}
       // Pin redondo: el punto es su centro (Google ancla abajo por defecto).
       anchor={{ x: 0.5, y: 0.5 }}
-      tracksViewChanges={tracking}
+      image={stale ? VAN_PIN_STALE : VAN_PIN}
+      tracksViewChanges={false}
       zIndex={2}
-    >
-      <View style={[styles.driverPin, stale && { backgroundColor: colors.warning }]}>
-        <Ionicons name="car" size={18} color="#FFFFFF" />
-      </View>
-    </Marker>
+    />
   );
 });
 
-/** Recogida (punto morado) o entrega (negro con bandera amarilla). */
+/**
+ * Recogida (punto morado) o entrega (negro con bandera amarilla). Imagen PNG,
+ * por lo mismo que la furgoneta (ver DriverMarker).
+ */
 function TargetMarker({ target, targetKind }) {
-  const tracking = useSettledTracking([targetKind]);
   return (
     <Marker
       identifier="target"
       coordinate={toLatLng(target)}
       anchor={{ x: 0.5, y: 0.5 }}
-      tracksViewChanges={tracking}
+      image={targetKind === "pickup" ? PICKUP_PIN : DROPOFF_PIN}
+      tracksViewChanges={false}
       zIndex={1}
-    >
-      {/* Canvas 2l: recogida morada, entrega negra con bandera amarilla. */}
-      {targetKind === "pickup" ? (
-        <View style={[styles.targetPin, { backgroundColor: colors.primary }]} />
-      ) : (
-        <View style={styles.dropoffPin}>
-          <Ionicons name="flag" size={12} color={colors.accent} />
-        </View>
-      )}
-    </Marker>
+    />
   );
 }
 
@@ -392,7 +376,32 @@ export default function TrackingMap({
    * buena no se recorta por detrás: la furgoneta se desliza con unos segundos
    * de retraso y un recorte al último fix la dejaría fuera de su línea.
    */
-  const routedCoords = useMemo(() => (route ? route.coords.map(([lat, lng]) => ({ latitude: lat, longitude: lng })) : null), [route]);
+  // Recorte por detrás: la línea empieza donde estaba la furgoneta UNA
+  // posición antes (ella se desliza entre esa y la última, así que la línea
+  // siempre queda debajo de ella). Sin recorte, la línea arrancaba en el punto
+  // donde se pidió la ruta y solo «saltaba» al pedir otra (cada 45 s, ~500 m
+  // en ciudad): se veía un trazado que se actualizaba a tirones.
+  const prevFixRef = useRef({ last: null, prev: null });
+  if (driverLocation?.lat) {
+    const fx = prevFixRef.current;
+    if (!fx.last || fx.last.lat !== driverLocation.lat || fx.last.lng !== driverLocation.lng) {
+      fx.prev = fx.last;
+      fx.last = { lat: driverLocation.lat, lng: driverLocation.lng };
+    }
+  }
+  const trimFrom = prevFixRef.current.prev;
+  const routedCoords = useMemo(() => {
+    if (!route) return null;
+    const all = route.coords.map(([lat, lng]) => ({ latitude: lat, longitude: lng }));
+    const proj = trimFrom ? distanceToPolyline(trimFrom, route.points) : null;
+    // Fuera de la ruta (otra calle) no se recorta: se verá entera hasta que
+    // llegue la nueva.
+    if (!proj || proj.distanceM > OFF_ROUTE_M) return all;
+    const a = route.points[proj.index];
+    const b = route.points[proj.index + 1];
+    const cut = lerpPoint(a, b, proj.t);
+    return [toLatLng(cut), ...all.slice(proj.index + 1)];
+  }, [route, trimFrom?.lat, trimFrom?.lng]);
   const straightCoords = useMemo(
     () =>
       !route && driverLocation?.lat && target?.lat

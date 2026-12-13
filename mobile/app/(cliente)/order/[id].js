@@ -18,8 +18,9 @@ import { es } from "date-fns/locale";
 import { supabase } from "../../../lib/supabase";
 import { useAuth } from "../../../lib/auth";
 import { geocodeAlbacete } from "../../../lib/eta";
-import { STATUS_FLOW, STATUS_LABELS, useDriverLocation, useOrder } from "../../../lib/orders";
+import { STATUS_LABELS, useDriverLocation, useOrder } from "../../../lib/orders";
 import { isActiveJob, isUpcomingJob } from "../../../lib/activeJobs";
+import { CLIENT_TIMELINE, clientPhase, clientTimelineIndex } from "../../../lib/phases";
 import { serviceOf } from "../../../lib/services";
 import { euro, rating1 } from "../../../lib/money";
 import { Body, Button, Caption, Card, Field, Heading, Loading, Title } from "../../../components/ui";
@@ -461,7 +462,10 @@ export default function OrderDetail() {
     label: goingToPickup ? "la recogida" : "la entrega",
   };
 
-  const currentStep = STATUS_FLOW.indexOf(order.status);
+  // Fase real (con las marcas «He llegado» / «Iniciar viaje a destino»), no
+  // solo el estado: ver clientPhase en lib/phases.js.
+  const phase = clientPhase(order);
+  const currentStep = clientTimelineIndex(order);
   const driverFirst = (order.driver_name || driver?.full_name || "El conductor").split(" ")[0];
 
   // Contador de caducidad de la búsqueda (solo informativo).
@@ -508,9 +512,15 @@ export default function OrderDetail() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
               <ServiceIcon serviceKey={service?.key} size={38} />
               <View style={{ gap: 2, flex: 1 }}>
-                <Title>{STATUS_LABELS[order.status] || order.status}</Title>
+                <Title>{phase.title || STATUS_LABELS[order.status] || order.status}</Title>
                 {!liveTracking ? (
                   <Caption>Verás a tu conductor en el mapa cuando se acerque la hora</Caption>
+                ) : phase.key === "at_pickup" ? (
+                  <Caption>Está en el punto de recogida</Caption>
+                ) : phase.key === "loaded" ? (
+                  <Caption>Ya tiene tu carga. En breve sale hacia la entrega</Caption>
+                ) : phase.key === "at_dropoff" ? (
+                  <Caption>Está en el punto de entrega con tu carga</Caption>
                 ) : hasTarget && mapInfo.route ? (
                   <Caption>
                     Llega a {target.label} en ~{mapInfo.route.minutes} min · {mapInfo.route.km} km
@@ -731,13 +741,13 @@ export default function OrderDetail() {
             ni en el cierre — el canvas no la pinta ahí. */}
         {!searching && !delivered && order.status !== "cancelled" && (
           <Card>
-            {STATUS_FLOW.map((status, i) => {
+            {CLIENT_TIMELINE.map((step, i) => {
               const done = currentStep >= i;
               return (
-                <View key={status} style={styles.timelineRow}>
+                <View key={step.key} style={styles.timelineRow}>
                   <View style={[styles.timelineDot, done && { backgroundColor: colors.primary }]} />
                   <Text style={[styles.timelineLabel, done && { color: colors.foreground, fontFamily: "DMSans_700Bold" }]}>
-                    {STATUS_LABELS[status]}
+                    {step.label}
                   </Text>
                 </View>
               );
