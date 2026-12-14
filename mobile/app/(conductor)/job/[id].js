@@ -366,23 +366,46 @@ export default function TrabajoActivo() {
 
   // Geocodificación de respaldo del destino del mapa (solo si el pedido no
   // trae coordenadas). Va ANTES de los return tempranos: es un hook.
+  // Si falla (sin red, servicio caído), se reintenta cada 45 s mientras siga
+  // faltando: antes era un solo intento y el mapa se quedaba sin destino.
   useEffect(() => {
-    if (!order) return;
+    // Cambia la fase o la dirección: el destino de respaldo anterior ya no vale
+    // (si no, el de la recogida se pintaría como entrega).
+    setFallbackTarget(null);
+    if (!order || !["accepted", "in_transit", "picked_up"].includes(order.status)) return;
     const toPickup = ["accepted", "in_transit"].includes(order.status);
     const lat = toPickup ? order.origin_lat : order.destination_lat;
     const address = toPickup ? order.origin_address : order.destination_address;
-    if (lat || !address) {
-      setFallbackTarget(null);
-      return;
-    }
+    if (lat || !address) return;
+
     let active = true;
-    geocodeAlbacete(address).then(coords => {
-      if (active && coords) setFallbackTarget(coords);
-    });
+    let timer = null;
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const attempt = () => {
+      geocodeAlbacete(address)
+        .then(coords => {
+          if (!active || !coords) return;
+          setFallbackTarget(coords);
+          stop();
+        })
+        .catch(() => {});
+    };
+    attempt();
+    timer = setInterval(attempt, 45_000);
     return () => {
       active = false;
+      stop();
     };
-  }, [order?.status, order?.origin_address, order?.destination_address]);
+  }, [
+    order?.status,
+    order?.origin_address,
+    order?.destination_address,
+    order?.origin_lat,
+    order?.destination_lat,
+  ]);
 
   // El seguimiento vive mientras el trabajo esté vivo. Al salir de la pantalla
   // NO se para: el conductor va a estar en Google Maps, que es justo cuando más
@@ -869,7 +892,13 @@ export default function TrabajoActivo() {
             <View>
               <Text style={styles.etaBig}>{eta?.route ? `${eta.route.minutes} min` : "—"}</Text>
               <Text style={styles.etaKm}>
-                {eta?.route ? `${String(eta.route.km).replace(".", ",")} km` : "calculando"}
+                {eta?.route
+                  ? `${String(eta.route.km).replace(".", ",")} km`
+                  : !mapTarget
+                    ? goingToPickup
+                      ? "sin ubicación de la recogida"
+                      : "sin ubicación de la entrega"
+                    : "calculando"}
               </Text>
             </View>
             <View style={styles.etaDivider} />

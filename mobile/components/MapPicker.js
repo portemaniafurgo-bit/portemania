@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import { Modal, Platform, StyleSheet, Text, View } from "react-native";
+import { Dimensions, Modal, Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Camera, Map } from "@maplibre/maplibre-react-native";
+import MapView, { PROVIDER_GOOGLE } from "react-native-maps";
 import { Ionicons } from "@expo/vector-icons";
 import { addressFromCoords } from "../lib/addresses";
+import { regionFor } from "../lib/mapRegion";
 import { Button, Caption, Title } from "./ui";
 import { colors, radius, spacing } from "../theme";
 
@@ -11,25 +12,23 @@ import { colors, radius, spacing } from "../theme";
  * "Ajustar en el mapa": el pin queda FIJO en el centro y lo que se arrastra es
  * el mapa — el patrón de Uber/Glovo, más fino que arrastrar un marcador con el
  * dedo gordo. Al confirmar, el centro se convierte en dirección con el mismo
- * geocodificador inverso gratuito del resto de la app.
+ * geocodificador inverso del resto de la app.
+ *
+ * Mapa de Google en Android (react-native-maps, clave en app.config.js) y el
+ * de Apple en iPhone, que no tiene clave de Google.
  */
-const OSM_STYLE = {
-  version: 8,
-  sources: {
-    osm: {
-      type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: "© OpenStreetMap",
-    },
-  },
-  layers: [{ id: "osm", type: "raster", source: "osm" }],
-};
+const PROVIDER = Platform.OS === "android" ? PROVIDER_GOOGLE : undefined;
 
-const ALBACETE = [-1.8585, 38.9943];
+const ALBACETE = { lat: 38.9943, lng: -1.8585 };
+
+// Zoom inicial, el de antes: 17 (portal) con punto de partida, 13 (ciudad) sin él.
+const ZOOM_POINT = 17;
+const ZOOM_CITY = 13;
 
 export default function MapPicker({ visible, initial, zone = "albacete", onConfirm, onClose }) {
-  const center = useRef(initial?.lng ? [initial.lng, initial.lat] : ALBACETE);
+  const start = initial?.lng ? { lat: initial.lat, lng: initial.lng } : ALBACETE;
+  // Centro actual del mapa, como { lat, lng }; se actualiza al soltar el mapa.
+  const center = useRef(start);
   const [resolving, setResolving] = useState(false);
   const [hint, setHint] = useState("");
   // iPhone: la ventana a pantalla completa empieza bajo la muesca y acaba bajo
@@ -43,7 +42,7 @@ export default function MapPicker({ visible, initial, zone = "albacete", onConfi
     setResolving(true);
     setHint("");
     try {
-      const [lng, lat] = center.current;
+      const { lat, lng } = center.current;
       const address = await addressFromCoords({ lat, lng }, { zone });
       if (!address) {
         setHint("No hay dirección reconocible en ese punto. Acércalo a un portal.");
@@ -55,6 +54,11 @@ export default function MapPicker({ visible, initial, zone = "albacete", onConfi
     }
   };
 
+  // El mapa ocupa casi toda la pantalla: con su tamaño aproximado basta.
+  const { width, height } = Dimensions.get("window");
+  // initialRegion solo cuenta al montar el mapa (cada vez que se abre).
+  const initialRegion = regionFor(center.current, initial?.lng ? ZOOM_POINT : ZOOM_CITY, width, height * 0.7);
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.container, iosSafe]}>
@@ -64,19 +68,21 @@ export default function MapPicker({ visible, initial, zone = "albacete", onConfi
         </View>
 
         <View style={{ flex: 1 }}>
-          <Map
+          <MapView
+            provider={PROVIDER}
             style={{ flex: 1 }}
-            mapStyle={OSM_STYLE}
-            logo={false}
-            onRegionDidChange={e => {
-              const next = e?.nativeEvent?.center;
-              if (next) center.current = next;
+            // Solo al montar; después la cámara es del usuario.
+            initialRegion={initialRegion}
+            rotateEnabled={false}
+            pitchEnabled={false}
+            toolbarEnabled={false}
+            showsMyLocationButton={false}
+            onRegionChangeComplete={region => {
+              if (Number.isFinite(region?.latitude) && Number.isFinite(region?.longitude)) {
+                center.current = { lat: region.latitude, lng: region.longitude };
+              }
             }}
-          >
-            <Camera
-              initialViewState={{ center: center.current, zoom: initial?.lng ? 17 : 13 }}
-            />
-          </Map>
+          />
           {/* El pin vive FUERA del mapa, clavado en el centro de la pantalla. */}
           <View pointerEvents="none" style={styles.pinWrap}>
             <Ionicons name="location" size={46} color={colors.primary} style={styles.pin} />

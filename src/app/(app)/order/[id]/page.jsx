@@ -41,6 +41,7 @@ import { fetchRouteEta, geocodeAlbacete, distanceKm } from "@/lib/eta";
 import { serviceOf } from "@/lib/services";
 import { bizumInfo, useBizum } from "@/lib/bizum";
 import { isActiveJob, isUpcomingJob } from "@/lib/activeJobs";
+import { CLIENT_TIMELINE, clientPhase, clientTimelineIndex } from "@/lib/phases";
 
 // Una posición se considera "en vivo" si se escribió hace menos de un minuto.
 // El conductor la publica cada 15 s desde la web (y cada ~10 s desde la app),
@@ -429,15 +430,21 @@ export default function OrderDetail() {
   const canRate = order.status === "delivered" && !order.client_rating && isOwner;
   const canPayNow = isOwner && order.payment_method === "card" && order.payment_status !== "paid" && order.status !== "cancelled";
 
-  const trackingSteps = [
-    { status: "pending",    label: "Pedido recibido",   desc: "Esperando conductor" },
-    { status: "accepted",   label: "Conductor asignado", desc: order.driver_name || "Conductor en camino" },
-    { status: "in_transit", label: "En camino",          desc: "El conductor se dirige a la recogida" },
-    { status: "picked_up",  label: "Carga recogida",     desc: "El conductor ha llegado y cargado" },
-    { status: "delivered",  label: "¡Entregado!",        desc: "Servicio completado" },
-  ];
-  const statusOrder = ["pending", "accepted", "in_transit", "picked_up", "delivered"];
-  const currentIdx = statusOrder.indexOf(order.status);
+  // Fase real (con las marcas «He llegado» / «Iniciar viaje a destino»), no
+  // solo el estado: tras «He llegado» el cliente seguía leyendo «se dirige a
+  // la recogida». Misma regla que la app (lib/phases.js).
+  const phase = clientPhase(order);
+  const PHASE_DESC = {
+    pending: "Esperando conductor",
+    assigned: order.driver_name || "Conductor en camino",
+    to_pickup: "El conductor se dirige a la recogida",
+    at_pickup: "Está en el punto de recogida",
+    loaded: "Ya tiene tu carga. En breve sale hacia la entrega",
+    to_dropoff: "El conductor va hacia la entrega",
+    at_dropoff: "Está en el punto de entrega con tu carga",
+    delivered: "Servicio completado",
+  };
+  const currentIdx = clientTimelineIndex(order);
 
   return (
     <div className="space-y-6 max-w-2xl mx-auto">
@@ -519,6 +526,18 @@ export default function OrderDetail() {
 
       {/* ETA en tiempo real / llegada inminente */}
       {liveTracking && (() => {
+        // Conductor parado en una punta: no se enseña tiempo de llegada.
+        if (phase.arrived) {
+          return (
+            <div className="bg-emerald-50 rounded-2xl border-2 border-emerald-300 p-4 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center text-lg flex-shrink-0">🚐</div>
+              <div>
+                <p className="font-display font-bold text-emerald-800 text-lg leading-tight">{phase.title}</p>
+                <p className="text-xs text-emerald-600">{PHASE_DESC[phase.key]}</p>
+              </div>
+            </div>
+          );
+        }
         const freshness = shownLocation ? locationFreshness(shownLocation.updatedAt) : null;
         // "Está llegando" solo si la posición es reciente: con una congelada a
         // 80 m el cliente saldría a la calle a esperar a un conductor que ya no
@@ -610,11 +629,11 @@ export default function OrderDetail() {
             Seguimiento en tiempo real
           </h2>
           <div className="space-y-3">
-            {trackingSteps.map((step, i) => {
+            {CLIENT_TIMELINE.map((step, i) => {
               const done = i <= currentIdx;
               const active = i === currentIdx;
               return (
-                <div key={step.status} className="flex items-start gap-3">
+                <div key={step.key} className="flex items-start gap-3">
                   <div className={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 text-xs font-bold transition-all ${
                     done ? (active ? "bg-primary text-primary-foreground ring-4 ring-primary/20" : "bg-primary/80 text-primary-foreground") : "bg-muted text-muted-foreground"
                   }`} style={active ? { animation: "pulseStep 1.2s ease-in-out infinite" } : {}}>
@@ -622,7 +641,7 @@ export default function OrderDetail() {
                   </div>
                   <div className="flex-1 pt-0.5">
                     <p className={`text-sm font-medium ${done ? "text-foreground" : "text-muted-foreground"}`}>{step.label}</p>
-                    {active && <p className="text-xs text-muted-foreground mt-0.5">{step.desc}</p>}
+                    {active && <p className="text-xs text-muted-foreground mt-0.5">{PHASE_DESC[step.key]}</p>}
                   </div>
                 </div>
               );

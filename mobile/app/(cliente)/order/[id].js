@@ -17,8 +17,10 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { supabase } from "../../../lib/supabase";
 import { useAuth } from "../../../lib/auth";
-import { STATUS_FLOW, STATUS_LABELS, useDriverLocation, useOrder } from "../../../lib/orders";
+import { geocodeAlbacete } from "../../../lib/eta";
+import { STATUS_LABELS, useDriverLocation, useOrder } from "../../../lib/orders";
 import { isActiveJob, isUpcomingJob } from "../../../lib/activeJobs";
+import { CLIENT_TIMELINE, clientPhase, clientTimelineIndex } from "../../../lib/phases";
 import { serviceOf } from "../../../lib/services";
 import { euro, rating1 } from "../../../lib/money";
 import { Body, Button, Caption, Card, Field, Heading, Loading, Title } from "../../../components/ui";
@@ -382,6 +384,48 @@ export default function OrderDetail() {
     }
   };
 
+  // Respaldo del destino del mapa: si el pedido no trae coordenadas de la
+  // punta a la que va el conductor, se geocodifica la dirección (y se
+  // reintenta cada 45 s mientras falte). Va ANTES de los return tempranos.
+  const [fallbackTarget, setFallbackTarget] = useState(null);
+  useEffect(() => {
+    // Cambia la fase o la dirección: el respaldo anterior ya no vale.
+    setFallbackTarget(null);
+    if (!order || !["accepted", "in_transit", "picked_up"].includes(order.status)) return;
+    const toPickup = ["accepted", "in_transit"].includes(order.status);
+    const lat = toPickup ? order.origin_lat : order.destination_lat;
+    const address = toPickup ? order.origin_address : order.destination_address;
+    if (lat || !address) return;
+
+    let active = true;
+    let timer = null;
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const attempt = () => {
+      geocodeAlbacete(address)
+        .then(coords => {
+          if (!active || !coords) return;
+          setFallbackTarget(coords);
+          stop();
+        })
+        .catch(() => {});
+    };
+    attempt();
+    timer = setInterval(attempt, 45_000);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [
+    order?.status,
+    order?.origin_address,
+    order?.destination_address,
+    order?.origin_lat,
+    order?.destination_lat,
+  ]);
+
   if (loading) return <Loading label="Cargando el pedido…" />;
   if (!order) {
     return (
@@ -405,11 +449,23 @@ export default function OrderDetail() {
     order.driver_id !== user.id;
   // Hasta recoger la carga el conductor va a la recogida; después, a la entrega.
   const goingToPickup = ["accepted", "in_transit"].includes(order.status);
-  const target = goingToPickup
-    ? { lat: order.origin_lat, lng: order.origin_lng, label: "la recogida" }
-    : { lat: order.destination_lat, lng: order.destination_lng, label: "la entrega" };
+  // Coordenadas del pedido y, si no las trae, las de la geocodificación de
+  // respaldo. Sin ninguna, el mapa no tiene destino (hasTarget = false).
+  const targetLat = goingToPickup ? order.origin_lat : order.destination_lat;
+  const targetLng = goingToPickup ? order.origin_lng : order.destination_lng;
+  const targetPoint =
+    targetLat && targetLng ? { lat: targetLat, lng: targetLng } : fallbackTarget;
+  const hasTarget = !!targetPoint;
+  const target = {
+    lat: targetPoint?.lat ?? null,
+    lng: targetPoint?.lng ?? null,
+    label: goingToPickup ? "la recogida" : "la entrega",
+  };
 
-  const currentStep = STATUS_FLOW.indexOf(order.status);
+  // Fase real (con las marcas «He llegado» / «Iniciar viaje a destino»), no
+  // solo el estado: ver clientPhase en lib/phases.js.
+  const phase = clientPhase(order);
+  const currentStep = clientTimelineIndex(order);
   const driverFirst = (order.driver_name || driver?.full_name || "El conductor").split(" ")[0];
 
   // Contador de caducidad de la búsqueda (solo informativo).
@@ -456,13 +512,22 @@ export default function OrderDetail() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
               <ServiceIcon serviceKey={service?.key} size={38} />
               <View style={{ gap: 2, flex: 1 }}>
-                <Title>{STATUS_LABELS[order.status] || order.status}</Title>
+                <Title>{phase.title || STATUS_LABELS[order.status] || order.status}</Title>
                 {!liveTracking ? (
                   <Caption>Verás a tu conductor en el mapa cuando se acerque la hora</Caption>
-                ) : mapInfo.route ? (
+                ) : phase.key === "at_pickup" ? (
+                  <Caption>Está en el punto de recogida</Caption>
+                ) : phase.key === "loaded" ? (
+                  <Caption>Ya tiene tu carga. En breve sale hacia la entrega</Caption>
+                ) : phase.key === "at_dropoff" ? (
+                  <Caption>Está en el punto de entrega con tu carga</Caption>
+                ) : hasTarget && mapInfo.route ? (
                   <Caption>
                     Llega a {target.label} en ~{mapInfo.route.minutes} min · {mapInfo.route.km} km
                   </Caption>
+                ) : !hasTarget ? (
+                  // Sin ubicación de la punta no se promete ningún tiempo.
+                  <Caption>Tu conductor va hacia {target.label}</Caption>
                 ) : (
                   <Caption>Calculando ruta…</Caption>
                 )}
@@ -676,13 +741,13 @@ export default function OrderDetail() {
             ni en el cierre — el canvas no la pinta ahí. */}
         {!searching && !delivered && order.status !== "cancelled" && (
           <Card>
-            {STATUS_FLOW.map((status, i) => {
+            {CLIENT_TIMELINE.map((step, i) => {
               const done = currentStep >= i;
               return (
-                <View key={status} style={styles.timelineRow}>
+                <View key={step.key} style={styles.timelineRow}>
                   <View style={[styles.timelineDot, done && { backgroundColor: colors.primary }]} />
                   <Text style={[styles.timelineLabel, done && { color: colors.foreground, fontFamily: "DMSans_700Bold" }]}>
-                    {STATUS_LABELS[status]}
+                    {step.label}
                   </Text>
                 </View>
               );

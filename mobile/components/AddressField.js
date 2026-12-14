@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { currentAddress, suggestAddresses } from "../lib/addresses";
+import { currentAddress, resolveSuggestion, suggestAddresses } from "../lib/addresses";
 import MapPicker from "./MapPicker";
 import { Caption, Field } from "./ui";
 import { colors, radius, spacing } from "../theme";
@@ -76,14 +76,51 @@ export default function AddressField({ label, value, onChange, zone = "albacete"
     };
   }, [text, zone]);
 
-  const choose = (item) => {
-    skipNextSearch.current = true;
+  // Las sugerencias de Google llegan sin coordenadas ni código postal: al
+  // elegirlas hay que completarlas, y eso tarda. Mientras, se enseña el aviso
+  // de carga; si el cliente vuelve a escribir o elige otra, la respuesta
+  // atrasada se descarta (cada elección lleva su número).
+  const [resolving, setResolving] = useState(false);
+  const pickSeq = useRef(0);
+
+  const apply = (item) => {
     typing.current = false;
-    setText(item.label);
+    // Si el texto no cambia, el efecto de búsqueda no corre y la marca se
+    // quedaría puesta, comiéndose la siguiente búsqueda de verdad.
+    setText(prev => {
+      skipNextSearch.current = prev !== item.label;
+      return item.label;
+    });
     setSuggestions([]);
     setHint(item.served ? "" : "Esa dirección está fuera de nuestra zona de servicio.");
     lastPicked.current = item;
     onChange(item.label, item);
+  };
+
+  const choose = async (item) => {
+    const seq = ++pickSeq.current;
+    if (!item?.pending) {
+      setResolving(false);
+      apply(item);
+      return;
+    }
+    // Se guardan para devolverlas si no se puede ubicar: así hay otra que elegir.
+    const previous = suggestions;
+    setSuggestions([]);
+    setHint("");
+    setResolving(true);
+    try {
+      const resolved = await resolveSuggestion(item, { zone });
+      if (seq !== pickSeq.current) return;
+      if (!resolved) {
+        setSuggestions(previous.filter(s => s.id !== item.id));
+        setHint("No hemos podido ubicar esa dirección. Prueba con otra o ajústala en el mapa.");
+        return;
+      }
+      apply(resolved);
+    } finally {
+      if (seq === pickSeq.current) setResolving(false);
+    }
   };
 
   const useMyLocation = async () => {
@@ -114,6 +151,9 @@ export default function AddressField({ label, value, onChange, zone = "albacete"
         value={text}
         onChangeText={next => {
           typing.current = true;
+          // Escribir de nuevo anula una sugerencia que aún se estaba ubicando.
+          pickSeq.current += 1;
+          setResolving(false);
           setText(next);
         }}
         // Al salir del campo, lo escrito sube ya: si el cliente pulsa
@@ -152,7 +192,11 @@ export default function AddressField({ label, value, onChange, zone = "albacete"
         onClose={() => setShowMap(false)}
       />
 
-      {searching ? <Caption>Buscando direcciones…</Caption> : null}
+      {resolving ? (
+        <Caption>Ubicando la dirección…</Caption>
+      ) : searching ? (
+        <Caption>Buscando direcciones…</Caption>
+      ) : null}
       {hint ? <Caption style={{ color: colors.warning }}>{hint}</Caption> : null}
 
       {suggestions.length > 0 && (

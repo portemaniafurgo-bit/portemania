@@ -17,6 +17,7 @@ import ServiceIcon from "../../components/ServiceIcon";
 import { Ionicons } from "@expo/vector-icons";
 import { useBottomPadding } from "../../lib/layout";
 import { colors, radius, spacing } from "../../theme";
+import { clientPhase } from "../../lib/phases";
 
 /**
  * Mis pedidos. La RLS ya limita lo que el cliente puede ver, así que basta un
@@ -38,6 +39,12 @@ const STATUS = {
   picked_up: { label: "Carga recogida", color: colors.primary, bg: colors.primarySoft },
   delivered: { label: "Entregado", color: colors.success, bg: colors.successBg },
   cancelled: { label: "Cancelado", color: colors.destructive, bg: "#FEF2F2" },
+};
+
+const PHASE_BADGE = {
+  at_pickup: "En la recogida",
+  to_dropoff: "En camino a la entrega",
+  at_dropoff: "En la entrega",
 };
 
 /** «Hoy 11:08», «Ayer 18:40» o «12 ago 09:15». */
@@ -180,11 +187,14 @@ export default function MisPedidos() {
           />
         ) : (
           visible.map(order => {
-            const status = STATUS[order.status] || {
+            const base = STATUS[order.status] || {
               label: order.status,
               color: colors.mutedForeground,
               bg: colors.secondary,
             };
+            // Las fases intermedias del conductor (lib/phases.js), en corto.
+            const phaseKey = clientPhase(order).key;
+            const status = PHASE_BADGE[phaseKey] ? { ...base, label: PHASE_BADGE[phaseKey] } : base;
             const service = serviceOf(order);
             return (
               <Pressable key={order.id} onPress={() => router.push(`/(cliente)/order/${order.id}`)}>
