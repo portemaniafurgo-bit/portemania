@@ -5,6 +5,7 @@ import { use } from "react";
 import dynamic from "next/dynamic";
 import { MapPin, Package, Truck } from "lucide-react";
 import { supabase } from "@/lib/entities";
+import { clientPhase } from "@/lib/phases";
 
 const DriverTrackingMap = dynamic(() => import("@/components/common/DriverTrackingMap"), {
   ssr: false,
@@ -23,6 +24,29 @@ const ESTADOS = {
   in_transit: "En camino a recoger la carga",
   picked_up: "Carga recogida · en camino a la entrega",
 };
+
+/**
+ * Fase real (0039 añade las marcas «He llegado» / «Iniciar viaje a destino»),
+ * contada a quien RECIBE la carga. Misma regla que clientPhase (lib/phases.js).
+ */
+const FASES = {
+  assigned: { texto: "El conductor va hacia la recogida", badge: "en camino" },
+  to_pickup: { texto: "En camino a recoger la carga", badge: "en camino" },
+  at_pickup: { texto: "El conductor ha llegado a la recogida", badge: "en la recogida" },
+  loaded: { texto: "Carga recogida · en breve sale hacia la entrega", badge: "con la carga" },
+  to_dropoff: { texto: "Carga recogida · en camino a la entrega", badge: "en camino" },
+  at_dropoff: { texto: "El conductor ha llegado con la carga", badge: "ha llegado" },
+};
+
+/** Texto y badge del estado. Sin las marcas (versión anterior de track_by_token), como antes. */
+function faseCompartida(info) {
+  const conMarcas = "to_destination_at" in info;
+  const fase = conMarcas ? FASES[clientPhase(info).key] : null;
+  return {
+    texto: fase?.texto || ESTADOS[info.status] || "En curso",
+    badge: fase?.badge || "en camino",
+  };
+}
 
 export default function SeguimientoCompartido({ params }) {
   const { token } = use(params);
@@ -64,6 +88,8 @@ export default function SeguimientoCompartido({ params }) {
     );
   }
 
+  const fase = faseCompartida(info);
+
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-lg mx-auto p-5 space-y-4">
@@ -76,7 +102,7 @@ export default function SeguimientoCompartido({ params }) {
         <div className="bg-card rounded-2xl border border-border p-5 space-y-2">
           <div className="flex items-center gap-2 text-primary">
             <Truck className="w-5 h-5" />
-            <span className="font-heading font-semibold">{ESTADOS[info.status] || "En curso"}</span>
+            <span className="font-heading font-semibold">{fase.texto}</span>
           </div>
           <p className="text-sm text-muted-foreground">
             {info.driver_name} lleva tu envío. Esta página se actualiza sola.
@@ -89,7 +115,7 @@ export default function SeguimientoCompartido({ params }) {
             destLat={info.destination_lat}
             destLng={info.destination_lng}
             height={320}
-            badge={`${info.driver_name} en camino`}
+            badge={`${info.driver_name} ${fase.badge}`}
           />
         ) : (
           <div className="bg-card rounded-2xl border border-border p-5 text-sm text-muted-foreground">
