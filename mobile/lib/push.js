@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import * as Device from "expo-device";
 import Constants from "expo-constants";
@@ -117,13 +117,14 @@ async function ensureChannels() {
  * Registra el token de este dispositivo para el usuario. Devuelve null si no
  * hay permiso o si no es un dispositivo real (un emulador no recibe push).
  */
-export async function registerPushToken(userId) {
+export async function registerPushToken(userId, { ask = true } = {}) {
   if (!userId || !Device.isDevice) return null;
 
   await ensureChannels();
 
   const existing = await Notifications.getPermissionsAsync();
-  const permission = existing.granted
+  // `ask: false` en los reintentos: no se vuelve a sacar el aviso del sistema.
+  const permission = existing.granted || !ask
     ? existing
     : await Notifications.requestPermissionsAsync();
   if (!permission.granted) return null;
@@ -136,20 +137,54 @@ export async function registerPushToken(userId) {
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
     if (!token) return null;
 
-    // onConflict en el token: el mismo dispositivo puede cambiar de usuario
-    // (móvil compartido, conductor que prueba con su cuenta de cliente) y el
-    // token debe quedar apuntando al último que inició sesión, no duplicado.
-    await supabase
-      .from("push_tokens")
-      .upsert(
-        { user_id: userId, token, platform: Platform.OS, device_name: Device.deviceName },
-        { onConflict: "token" },
-      );
+    // El mismo dispositivo puede cambiar de usuario (móvil compartido,
+    // conductor que prueba con su cuenta de cliente) y el token debe quedar
+    // apuntando al último que inició sesión. Con upsert la RLS lo impedía (la
+    // fila era de la otra cuenta) y los avisos seguían yendo a la anterior:
+    // claim_push_token (0039) lo reasigna. Van también los interruptores de
+    // avisos, para que el servidor los respete con la app cerrada.
+    const prefs = await getNotificationPrefs();
+    let { error } = await supabase.rpc("claim_push_token", {
+      p_token: token,
+      p_platform: Platform.OS,
+      p_device: Device.deviceName || null,
+      p_prefs: { status: prefs.status, offers: prefs.offers, news: prefs.news },
+    });
+    // Sin la migración 0039 todavía: como antes.
+    if (error && /claim_push_token|function/i.test(error.message || "")) {
+      ({ error } = await supabase
+        .from("push_tokens")
+        .upsert(
+          { user_id: userId, token, platform: Platform.OS, device_name: Device.deviceName },
+          { onConflict: "token" },
+        ));
+    }
+    // Sin red al abrir la app el token no se guardaba y no se reintentaba
+    // hasta cerrarla del todo: el conductor se quedaba sin avisos de pedidos
+    // nuevos (revisión 15-dic-2026). Devolver null hace que se reintente.
+    if (error) return null;
     return token;
   } catch {
     // Sin push la app funciona igual, solo con avisos por email: no tiene
     // sentido romper el arranque por esto.
     return null;
+  }
+}
+
+/** Guarda en el servidor los interruptores de avisos de ESTE móvil. */
+export async function syncPushPrefs(prefs) {
+  try {
+    const projectId =
+      Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId;
+    if (!projectId || !Device.isDevice) return;
+    const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
+    if (!token) return;
+    await supabase
+      .from("push_tokens")
+      .update({ prefs: { status: prefs.status, offers: prefs.offers, news: prefs.news } })
+      .eq("token", token);
+  } catch {
+    /* se vuelve a mandar al registrar el token en el siguiente arranque */
   }
 }
 
@@ -175,9 +210,29 @@ export function usePushNotifications({ userId, role }) {
   const registered = useRef(null);
 
   useEffect(() => {
-    if (!userId || registered.current === userId) return;
-    registered.current = userId;
-    registerPushToken(userId);
+    // Al cerrar sesión se borra el token del servidor: hay que olvidar que
+    // estaba registrado, o al volver a entrar con la MISMA cuenta no se
+    // registraba otra vez y no llegaban avisos hasta matar la app.
+    if (!userId) {
+      registered.current = null;
+      return;
+    }
+    let alive = true;
+    const attempt = async ({ ask }) => {
+      if (registered.current === userId) return;
+      const token = await registerPushToken(userId, { ask }).catch(() => null);
+      if (alive && token) registered.current = userId;
+    };
+    attempt({ ask: true });
+    // Si no se pudo (sin red, servidor caído), se reintenta cada vez que la
+    // app vuelve a primer plano, sin volver a pedir permiso.
+    const sub = AppState.addEventListener("change", state => {
+      if (state === "active") attempt({ ask: false });
+    });
+    return () => {
+      alive = false;
+      sub.remove();
+    };
   }, [userId]);
 
   const coldStartHandled = useRef(false);

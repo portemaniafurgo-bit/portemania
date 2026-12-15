@@ -29,11 +29,44 @@ export default function AddressField({ label, value, onChange, zone = "albacete"
   const [text, setText] = useState(value || "");
   const typing = useRef(false);
 
-  // Si el valor cambia desde fuera (elegir sugerencia, «mi ubicación», mapa o
-  // un borrador recuperado) hay que reflejarlo; mientras se teclea, no.
+  // Lo último que este campo subió al formulario. Si `value` llega distinto,
+  // viene de FUERA (dirección reciente, «Mi ubicación» del mapa, borrador,
+  // «Editar») y manda aunque se estuviera tecleando: antes el texto a medias
+  // («Calle Ma») pisaba la dirección elegida y borraba sus coordenadas.
+  const lastSent = useRef(value || "");
+  const send = (next, item) => {
+    lastSent.current = next;
+    onChange(next, item);
+  };
+  // Lo escrito y la función, en refs, para subir lo pendiente al desmontar.
+  const textRef = useRef(text);
+  textRef.current = text;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
-    if (!typing.current) setText(value || "");
+    const next = value || "";
+    // El eco de lo que acabamos de subir mientras se teclea: no se toca.
+    if (typing.current && next.trim() === (lastSent.current || "").trim()) return;
+    typing.current = false;
+    lastSent.current = next;
+    setText(prev => {
+      // Un valor completo puesto desde fuera no debe reabrir sugerencias.
+      if (prev !== next) skipNextSearch.current = true;
+      return next;
+    });
   }, [value]);
+
+  // Al pasar de paso con el teclado abierto el campo se desmonta antes de
+  // que suba lo último tecleado (", 3º B"): se sube aquí.
+  useEffect(
+    () => () => {
+      if (!typing.current) return;
+      const clean = (textRef.current || "").trim();
+      if (clean !== (lastSent.current || "").trim()) onChangeRef.current(clean, null);
+    },
+    [],
+  );
 
   const [suggestions, setSuggestions] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -62,7 +95,7 @@ export default function AddressField({ label, value, onChange, zone = "albacete"
     // Una sola espera para dos cosas: buscar sugerencias y subir el texto al
     // formulario. Así el asistente no recalcula ni guarda en cada tecla.
     const timer = setTimeout(async () => {
-      if (query !== (value || "").trim()) onChange(query, null);
+      if (query !== (value || "").trim()) send(query, null);
       const results = await suggestAddresses(query, { zone });
       if (!active) return;
       setSuggestions(results);
@@ -94,7 +127,7 @@ export default function AddressField({ label, value, onChange, zone = "albacete"
     setSuggestions([]);
     setHint(item.served ? "" : "Esa dirección está fuera de nuestra zona de servicio.");
     lastPicked.current = item;
-    onChange(item.label, item);
+    send(item.label, item);
   };
 
   const choose = async (item) => {
@@ -161,7 +194,7 @@ export default function AddressField({ label, value, onChange, zone = "albacete"
         onBlur={() => {
           typing.current = false;
           const clean = (text || "").trim();
-          if (clean !== (value || "").trim()) onChange(clean, null);
+          if (clean !== (value || "").trim()) send(clean, null);
         }}
         placeholder={placeholder || "Calle, número y ciudad"}
         error={error}

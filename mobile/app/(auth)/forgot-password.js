@@ -70,7 +70,7 @@ export default function ForgotPassword() {
         <Button
           title={
             countdown > 0
-              ? `Reenviar en 0:${String(countdown).padStart(2, "0")}`
+              ? `Reenviar en ${Math.floor(countdown / 60)}:${String(countdown % 60).padStart(2, "0")}`
               : "Reenviar el enlace"
           }
           variant="plain"

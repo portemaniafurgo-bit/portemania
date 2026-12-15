@@ -154,14 +154,17 @@ async function clearLastFix() {
 async function maybeNotifyArrival(position) {
   const orderRaw = await AsyncStorage.getItem(ARRIVAL_KEY);
   if (!orderRaw) return;
-  const arrival = JSON.parse(orderRaw); // { orderId, lat, lng, phase }
+  const arrival = JSON.parse(orderRaw); // { orderId, lat, lng, phase, notified }
+  if (arrival.notified) return;
 
   const distance = metersBetween(position, { lat: arrival.lat, lng: arrival.lng });
   if (distance > ARRIVAL_RADIUS_M) return;
 
   // Marcar ANTES de llamar: si el push falla, no se reintenta en bucle cada
   // pocos segundos mientras el conductor espera en el portal.
-  await AsyncStorage.removeItem(ARRIVAL_KEY);
+  // Se marca como avisado en vez de borrar: al borrarlo, reabrir la pantalla
+  // del servicio volvía a fijar el destino y el cliente recibía otro aviso.
+  await AsyncStorage.setItem(ARRIVAL_KEY, JSON.stringify({ ...arrival, notified: true }));
   await supabase.functions
     .invoke("send-push", { body: { mode: "driver_arriving", order_id: arrival.orderId } })
     .catch(() => {});
@@ -577,4 +580,31 @@ async function checkStillNeeded() {
 
 export async function isTracking() {
   return Location.hasStartedLocationUpdatesAsync(TASK);
+}
+
+/**
+ * ¿Está el seguimiento en condiciones de llegar al cliente? Para el vigilante
+ * de la pantalla del servicio (casos reales, 15-dic-2026): el GPS del móvil
+ * apagado desde la barra rápida, el permiso dado como «ubicación aproximada»
+ * (Android 12+: posiciones a 2-3 km que el filtro descarta, y el cliente no
+ * ve moverse nada) o la tarea parada por el sistema (ahorro de batería, app
+ * cerrada a la fuerza). Nunca lanza: lo que no se puede saber cuenta como bien.
+ */
+export async function trackingHealth() {
+  const safe = (promise, fallback) => promise.catch(() => fallback);
+  const [running, servicesOn, foreground, background] = await Promise.all([
+    safe(Location.hasStartedLocationUpdatesAsync(TASK), true),
+    safe(Location.hasServicesEnabledAsync(), true),
+    safe(Location.getForegroundPermissionsAsync(), null),
+    safe(Location.getBackgroundPermissionsAsync(), null),
+  ]);
+  return {
+    running,
+    servicesOn,
+    granted: !!foreground?.granted,
+    // Android dice «coarse» si solo se dio la aproximada.
+    precise: foreground?.android?.accuracy !== "coarse",
+    // En iPhone «Siempre» no es imprescindible (ver startTracking).
+    backgroundOk: Platform.OS === "ios" || !!background?.granted,
+  };
 }

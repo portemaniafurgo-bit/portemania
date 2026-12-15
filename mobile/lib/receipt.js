@@ -47,7 +47,9 @@ function documentHtml({ order, service, issuer, billing, vatRate, number, platfo
   // El precio que ve el cliente YA lleva IVA: se desglosa hacia atrás.
   const base = vatRate > 0 ? total / (1 + vatRate / 100) : total;
   const vat = total - base;
-  const isInvoice = !!issuer?.tax_id;
+  // Sin número correlativo (falló assign_invoice_number) no puede salir como
+  // «Factura»: una factura sin número de serie no vale. Sale como recibo.
+  const isInvoice = !!issuer?.tax_id && !!number;
 
   return `
   <html><head><meta charset="utf-8"><style>
@@ -162,11 +164,19 @@ async function gatherInvoiceData(order) {
           .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    // Por RPC (0039): la RLS de profiles no deja al conductor leer los datos
+    // del cliente y su factura salía sin NIF ni dirección. Sin la migración,
+    // la lectura directa de antes (que sí vale para el propio cliente).
     supabase
-      .from("profiles")
-      .select("billing_name, billing_tax_id, billing_address, billing_city, billing_postal_code")
-      .eq("id", order.created_by_id)
-      .maybeSingle(),
+      .rpc("order_client_billing", { p_request_id: order.id })
+      .then(async ({ data, error }) => {
+        if (!error) return { data: data || null };
+        return supabase
+          .from("profiles")
+          .select("billing_name, billing_tax_id, billing_address, billing_city, billing_postal_code")
+          .eq("id", order.created_by_id)
+          .maybeSingle();
+      }),
     fetchTariffs(),
     // Datos del titular de ClicyVoy (0038). Sin la migración, o vacío: null.
     supabase

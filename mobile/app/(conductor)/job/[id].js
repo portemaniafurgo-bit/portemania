@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Dimensions, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, Dimensions, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
@@ -17,7 +17,13 @@ import { DEFAULT_TARIFFS, fetchTariffs } from "../../../lib/tariffs";
 import { bizumToPlatform, commissionOf, driverNetOf, isCashLike } from "../../../lib/commission";
 import { useBizum } from "../../../lib/bizum";
 import { geocodeAlbacete } from "../../../lib/eta";
-import { clearArrivalTarget, setArrivalTarget, startTracking, stopTrackingIfIdle } from "../../../lib/tracking";
+import {
+  clearArrivalTarget,
+  setArrivalTarget,
+  startTracking,
+  stopTrackingIfIdle,
+  trackingHealth,
+} from "../../../lib/tracking";
 import { isActiveJob } from "../../../lib/activeJobs";
 import { phaseDone } from "../../../lib/phases";
 import { requestForegroundLocation, showIosTrackingDisclosure } from "../../../lib/locationDisclosure";
@@ -166,7 +172,7 @@ export default function TrabajoActivo() {
   // Bizum al conductor o a ClicyVoy, según el ajuste del admin (0036).
   const bizum = useBizum();
   const { user } = useAuth();
-  const { order, loading, patchOrder } = useOrder(id);
+  const { order, loading, patchOrder, reload } = useOrder(id);
   // Comisión vigente, solo por si el pedido aún no tiene la suya sellada.
   const [tariffs, setTariffs] = useState(DEFAULT_TARIFFS);
   useEffect(() => {
@@ -216,10 +222,17 @@ export default function TrabajoActivo() {
   const [myPos, setMyPos] = useState(null);
   const [fallbackTarget, setFallbackTarget] = useState(null);
   const trackingStarted = useRef(false);
+  // Un arranque en curso (puede estar esperando a un aviso de permisos): el
+  // vigilante no lanza otro encima.
+  const beginningRef = useRef(false);
   const [trackingPermissionChecked, setTrackingPermissionChecked] = useState(false);
   // El seguimiento no arrancó (aviso rechazado, permiso denegado, error): se
   // ofrece «Activar seguimiento» y se reintenta solo al cambiar de fase.
   const [trackingFailed, setTrackingFailed] = useState(false);
+  // En ref para el vigilante: si el conductor dijo «Ahora no», no se le vuelve
+  // a preguntar cada minuto (para eso está el botón «Activar seguimiento»).
+  const trackingFailedRef = useRef(false);
+  trackingFailedRef.current = trackingFailed;
   // Último fix aceptado para el mapa propio (filtro de lib/geo.js).
   const lastFixRef = useRef(null);
 
@@ -260,7 +273,17 @@ export default function TrabajoActivo() {
             if (!fix || isStillRepeat(lastFixRef.current, fix)) return;
             const ts = Math.min(fix.ts, Date.now());
             lastFixRef.current = { lat: fix.lat, lng: fix.lng, ts, acc: fix.acc };
-            setMyPos({ lat: fix.lat, lng: fix.lng, updatedAt: new Date(ts).toISOString() });
+            // La etiqueta «Tu última posición…» se mide con la hora de LLEGADA
+            // a este móvil, no con la del GPS: la del GPS es la hora real y,
+            // si el reloj del móvil va adelantado, cada posición recién
+            // llegada salía «de hace 3 min» con la ubicación puesta
+            // (bug real, 15-dic-2026).
+            setMyPos({
+              lat: fix.lat,
+              lng: fix.lng,
+              updatedAt: new Date(ts).toISOString(),
+              seenAt: new Date().toISOString(),
+            });
           },
         );
         if (!active) subscription.remove();
@@ -278,13 +301,15 @@ export default function TrabajoActivo() {
   const sendFeedback = async () => {
     setSaving(true);
     try {
-      await supabase
+      // supabase-js no lanza en un fallo: hay que mirar `error` (revisión 15-dic-2026).
+      const { error: feedbackError } = await supabase
         .from("transport_requests")
         .update({
           driver_feedback_tags: feedbackTags,
           driver_feedback_text: feedbackText.trim() || null,
         })
         .eq("id", id);
+      if (feedbackError) throw feedbackError;
       patchOrder({ driver_feedback_tags: feedbackTags, driver_feedback_text: feedbackText.trim() || null });
     } catch (err) {
       setError("No se pudo enviar la opinión: " + (err.message || "error de conexión"));
@@ -414,6 +439,7 @@ export default function TrabajoActivo() {
   const beginTracking = useCallback(async ({ fromButton = false } = {}) => {
     if (!profile?.id || trackingStarted.current) return;
     trackingStarted.current = true;
+    beginningRef.current = true;
     setTrackingFailed(false);
     try {
       await showIosTrackingDisclosure(dialog);
@@ -447,6 +473,7 @@ export default function TrabajoActivo() {
       trackingStarted.current = false;
       setTrackingFailed(true);
     } finally {
+      beginningRef.current = false;
       if (Platform.OS === "android") setTrackingPermissionChecked(true);
     }
   }, [profile?.id, dialog]);
@@ -473,6 +500,67 @@ export default function TrabajoActivo() {
     if (!active || !profile?.id || trackingStarted.current) return;
     beginTracking();
   }, [order?.status, profile?.id, dueNow]);
+
+  // Vigilante del seguimiento (casos reales, 15-dic-2026). Arrancarlo una vez
+  // no basta: el sistema puede pararlo (ahorro de batería, app cerrada a la
+  // fuerza), el conductor puede apagar el GPS desde la barra rápida o haber
+  // dado solo la «ubicación aproximada». En todos esos casos la pantalla
+  // seguía diciendo «tu posición se sigue enviando» y el cliente veía la
+  // furgoneta quieta. Cada minuto y al volver a la app se mira: si la tarea
+  // se paró y los permisos siguen dados, se rearranca sola (sin preguntar
+  // nada); si falta algo que solo el conductor puede arreglar, se le dice.
+  const [gpsWarning, setGpsWarning] = useState(null);
+  useEffect(() => {
+    const active = order && ["accepted", "in_transit", "picked_up"].includes(order.status) && dueNow;
+    if (!active || !profile?.id) {
+      setGpsWarning(null);
+      return;
+    }
+    let alive = true;
+    const check = async () => {
+      // Mientras se pregunta el permiso (aviso o diálogo abiertos) no se mira.
+      if (beginningRef.current) return;
+      const health = await trackingHealth().catch(() => null);
+      if (!alive || !health) return;
+      if (!health.servicesOn) {
+        setGpsWarning("gps-off");
+        return;
+      }
+      if (!health.granted) {
+        setGpsWarning("no-permission");
+        return;
+      }
+      if (!health.precise) {
+        setGpsWarning("approximate");
+        return;
+      }
+      setGpsWarning(null);
+      // Parado con los permisos dados (también si se dio por arrancado y el
+      // sistema lo paró después): se rearranca. Sin permisos no se insiste:
+      // para eso está el botón «Activar seguimiento».
+      if (
+        !health.running &&
+        health.backgroundOk &&
+        !beginningRef.current &&
+        !trackingFailedRef.current
+      ) {
+        trackingStarted.current = false;
+        beginTracking();
+      }
+    };
+    // Primera mirada con margen: el arranque normal (efecto de arriba) va antes.
+    const first = setTimeout(check, 8_000);
+    const timer = setInterval(check, 60_000);
+    const sub = AppState.addEventListener("change", state => {
+      if (state === "active") check();
+    });
+    return () => {
+      alive = false;
+      clearTimeout(first);
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [order?.status, profile?.id, dueNow, beginTracking]);
 
   // Destino de la fase actual, para que el seguimiento avise al cliente cuando
   // el conductor esté llegando (a la recogida primero, a la entrega después).
@@ -699,13 +787,26 @@ export default function TrabajoActivo() {
         if (recipientName.trim()) patch.recipient_name = recipientName.trim();
       }
 
-      const { data, error: err } = await supabase
+      let { data, error: err } = await supabase
         .from("transport_requests")
         .update(patch)
         .eq("id", id)
         .select()
         .single();
-      if (err) throw err;
+      if (err) {
+        // ¿Se guardó igualmente? (respuesta perdida al cambiar de antena, o un
+        // segundo toque). Si ya consta entregado, no es un error: antes el
+        // conductor veía «No se pudo registrar la entrega» con el servicio
+        // ya cerrado y repetía la firma (revisión 15-dic-2026).
+        const { data: fresh } = await supabase
+          .from("transport_requests")
+          .select("*")
+          .eq("id", id)
+          .maybeSingle()
+          .then(r => r, () => ({ data: null }));
+        if (fresh?.status !== "delivered") throw err;
+        data = fresh;
+      }
       patchOrder(data); // el viaje queda TERMINADO en pantalla al instante
 
       // Solo si no queda otro servicio mío en marcha o a punto (programados).
@@ -754,18 +855,38 @@ export default function TrabajoActivo() {
         onPress: async () => {
           setSaving(true);
           try {
-            await supabase
+            // Se comprueba la respuesta: supabase-js no lanza en un fallo, y
+            // antes un error (sin red, sesión caducada) se tragaba en
+            // silencio: se apagaba el GPS, se avisaba al cliente de una
+            // cancelación que no había ocurrido y el pedido seguía a nombre
+            // del conductor (revisión 15-dic-2026).
+            // Solo si sigue siendo mío y en marcha: si el cliente ya canceló o
+            // el admin lo reasignó mientras la pantalla estaba desfasada, no
+            // se puede devolver a la bolsa (otro conductor iría a casa de un
+            // cliente que ya canceló). count, sin .select(): la fila deja de
+            // ser mía al actualizarla y RETURNING podría fallar por la RLS.
+            const { error: cancelError, count } = await supabase
               .from("transport_requests")
-              .update({
-                status: "pending",
-                driver_id: null,
-                driver_name: null,
-                accepted_at: null,
-                driver_cancel_reason: reason,
-                driver_cancel_name: profile?.full_name || user?.email || "Conductor",
-                driver_cancel_at: new Date().toISOString(),
-              })
-              .eq("id", id);
+              .update(
+                {
+                  status: "pending",
+                  driver_id: null,
+                  driver_name: null,
+                  accepted_at: null,
+                  driver_cancel_reason: reason,
+                  driver_cancel_name: profile?.full_name || user?.email || "Conductor",
+                  driver_cancel_at: new Date().toISOString(),
+                },
+                { count: "exact" },
+              )
+              .eq("id", id)
+              .eq("driver_id", user?.id)
+              .in("status", ["accepted", "in_transit"]);
+            if (cancelError) throw cancelError;
+            if (count === 0) {
+              reload?.();
+              throw new Error("Este servicio ya no está activo (lo canceló el cliente o se reasignó)");
+            }
             // Solo si no queda otro servicio mío en marcha o a punto (programados).
             // Con tope: sin red no se bloquea la pantalla (la parada sigue sola después).
             await withTimeoutSafe(stopTrackingIfIdle(user?.id), 8000);
@@ -1229,11 +1350,39 @@ export default function TrabajoActivo() {
           </View>
         </Card>
 
-        {!finished ? (
+        {gpsWarning && !finished ? (
+          <Card style={{ backgroundColor: colors.warningBg, borderColor: colors.warning }}>
+            <Body style={{ fontFamily: "DMSans_700Bold" }}>
+              {gpsWarning === "gps-off"
+                ? "Tienes la ubicación del móvil apagada"
+                : gpsWarning === "no-permission"
+                  ? "ClicyVoy no tiene permiso de ubicación"
+                  : "Tienes la ubicación en modo aproximado"}
+            </Body>
+            <Caption>
+              {gpsWarning === "gps-off"
+                ? "El cliente no ve dónde estás. Enciende la ubicación (GPS) desde la barra de arriba del móvil."
+                : gpsWarning === "no-permission"
+                  ? "El cliente no ve dónde estás. Da permiso de ubicación a ClicyVoy («Permitir todo el tiempo») en Ajustes."
+                  : "El cliente no puede seguirte con una posición aproximada. Activa «Usar ubicación precisa» en los permisos de ClicyVoy."}
+            </Caption>
+            {gpsWarning !== "gps-off" ? (
+              <Button
+                title="Abrir ajustes"
+                icon="settings-outline"
+                variant="plain"
+                onPress={() => Linking.openSettings().catch(() => {})}
+              />
+            ) : null}
+          </Card>
+        ) : null}
+
+        {/* Solo se dice que se envía la posición si de verdad se envía. */}
+        {!finished && !gpsWarning && !trackingFailed && profile ? (
           <Caption>
             {dueNow
               ? "Tu posición se sigue enviando aunque salgas de la app o bloquees el móvil."
-              : "Servicio programado: tu posición empezará a compartirse 1 hora antes de la hora."}
+              : "Servicio programado: abre este servicio cuando falte menos de 1 hora y tu posición empezará a compartirse."}
           </Caption>
         ) : null}
 

@@ -78,8 +78,10 @@ Deno.serve(async (req: Request) => {
     headers: {
       Authorization: `Bearer ${stripeKey}`,
       "Content-Type": "application/x-www-form-urlencoded",
-      // Un solo intento de propina por pedido: reintentos no duplican cargos.
-      "Idempotency-Key": `tip_${order.id}`,
+      // Por pedido E importe: un reintento no duplica el cargo, y elegir
+      // otro importe tras cerrar la hoja de pago ya no choca con la clave
+      // (Stripe rechazaba la misma clave con otro importe durante 24 h).
+      "Idempotency-Key": `tip_${order.id}_${amount}`,
     },
     body: params,
   });

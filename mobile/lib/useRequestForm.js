@@ -34,6 +34,13 @@ const emptyForm = (draft = {}) => ({
   client_phone: draft.client_phone || "",
   origin_address: draft.origin_address || "",
   destination_address: draft.destination_address || "",
+  // El punto exacto (fijado en el mapa o elegido de la lista) también se
+  // guarda: sin esto, al reabrir la app o al «Repetir» se volvía a buscar el
+  // texto y el conductor podía recibir otro punto.
+  origin_lat: draft.origin_lat ?? null,
+  origin_lng: draft.origin_lng ?? null,
+  destination_lat: draft.destination_lat ?? null,
+  destination_lng: draft.destination_lng ?? null,
   stops: draft.stops || [],
   cargo_description: draft.cargo_description || "",
   items_count: draft.items_count ?? 1,
@@ -181,6 +188,8 @@ export function useRequestForm({ user } = {}) {
       items_count: next.hasItemsLimit ? prev.items_count : null,
       recipient_name: next.needsRecipient ? prev.recipient_name : "",
       recipient_phone: next.needsRecipient ? prev.recipient_phone : "",
+      // La oferta era para el precio del otro servicio: no puede sobrevivir.
+      proposed_price: "",
     }));
     setAcceptPortal(false);
   }, []);
@@ -230,7 +239,7 @@ export function useRequestForm({ user } = {}) {
     try {
       for (const uri of uris) {
         const url = await uploadPhoto(uri);
-        setPhotos(prev => [...prev, url]);
+        setPhotos(prev => (prev.length >= 6 ? prev : [...prev, url]));
       }
     } finally {
       setUploading(false);
@@ -381,14 +390,18 @@ export function useRequestForm({ user } = {}) {
    */
   const findRecentDuplicate = useCallback(async () => {
     const since = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-    const { data } = await supabase
+    // Filtro por autor explícito: a un CONDUCTOR que pide un porte la RLS le
+    // deja ver también los pedidos pendientes de otros, y le saltaba el aviso
+    // de «ya tienes un pedido en marcha» con pedidos ajenos.
+    let query = supabase
       .from("transport_requests")
       .select("id, created_date, status")
       .in("status", ["pending", "accepted", "in_transit", "picked_up"])
-      .gte("created_date", since)
-      .limit(5);
+      .gte("created_date", since);
+    if (user?.id) query = query.eq("created_by_id", user.id);
+    const { data } = await query.limit(5);
     return (data || [])[0] || null;
-  }, []);
+  }, [user?.id]);
 
   // --- Envío ---------------------------------------------------------------
   /**
@@ -433,7 +446,10 @@ export function useRequestForm({ user } = {}) {
       recipient_phone: service.needsRecipient ? form.recipient_phone : null,
       payment_method: form.payment_method,
       notes: form.notes || null,
-      ...(form.proposed_price ? { proposed_price: Number(form.proposed_price) } : {}),
+      // Solo porte y mini mudanza negocian precio (el resto es precio cerrado).
+      ...(form.proposed_price && ["porte", "mini_mudanza"].includes(form.service)
+        ? { proposed_price: Number(form.proposed_price) }
+        : {}),
       helpers_count: 0,
       status: scheduledAt ? "scheduled" : "pending",
       ...(scheduledAt ? { scheduled_at: scheduledAt.toISOString() } : {}),

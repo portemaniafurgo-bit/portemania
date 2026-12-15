@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Caption, Card } from "./ui";
 import { Toggle } from "./wizard";
+import { syncPushPrefs } from "../lib/push";
 
 /**
  * Avisos del canvas 2i, con sus tres interruptores y su microcopy:
@@ -38,13 +39,15 @@ export default function NotificationPrefs() {
     const next = { ...prefs, [key]: value, ...(key === "status" ? { chat: value } : {}) };
     setPrefs(next);
     await AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
+    // También al servidor: con la app cerrada solo él decide si avisa.
+    syncPushPrefs(next);
   };
 
   return (
     <Card>
       <Toggle
         label="Estado del pedido"
-        description="Push y email en cada cambio"
+        description="Aviso en el móvil en cada cambio"
         value={prefs.status}
         onValueChange={toggle("status")}
       />
@@ -60,7 +63,7 @@ export default function NotificationPrefs() {
         value={prefs.news}
         onValueChange={toggle("news")}
       />
-      <Caption>Se aplican a los avisos de este dispositivo.</Caption>
+      <Caption>Se aplican a los avisos de este móvil. Los correos no cambian.</Caption>
     </Card>
   );
 }

@@ -23,15 +23,24 @@ export default function Facturacion({ embedded = false, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!user?.id) return;
+    setLoadFailed(false);
     supabase
       .from("profiles")
       .select("billing_name, billing_tax_id, billing_address, billing_city, billing_postal_code, billing_is_company")
       .eq("id", user.id)
       .maybeSingle()
-      .then(({ data }) =>
+      .then(({ data, error: loadError }) => {
+        // Si la lectura falla NO se enseña el formulario vacío: al guardar
+        // pisaba con vacío el NIF y la dirección que ya tenía.
+        if (loadError) {
+          setLoadFailed(true);
+          return;
+        }
         setForm({
           billing_name: data?.billing_name || user.user_metadata?.full_name || "",
           billing_tax_id: data?.billing_tax_id || "",
@@ -39,9 +48,9 @@ export default function Facturacion({ embedded = false, onSaved }) {
           billing_city: data?.billing_city || "Albacete",
           billing_postal_code: data?.billing_postal_code || "",
           billing_is_company: !!data?.billing_is_company,
-        }),
-      );
-  }, [user?.id]);
+        });
+      }, () => setLoadFailed(true));
+  }, [user?.id, attempt]);
 
   const update = (key, value) => setForm(prev => ({ ...prev, [key]: value }));
 
@@ -71,6 +80,16 @@ export default function Facturacion({ embedded = false, onSaved }) {
     }
   };
 
+  if (!form && loadFailed) {
+    return (
+      <Screen>
+        <View style={{ gap: spacing.md, paddingTop: spacing.xl }}>
+          <ErrorText>No hemos podido cargar tus datos de facturación. Revisa la conexión.</ErrorText>
+          <Button title="Reintentar" onPress={() => setAttempt(n => n + 1)} />
+        </View>
+      </Screen>
+    );
+  }
   if (!form) return <Loading label="Cargando tus datos…" />;
 
   const fields = (

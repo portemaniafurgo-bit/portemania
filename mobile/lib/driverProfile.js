@@ -66,7 +66,14 @@ export function expiryStatus(profile, doc) {
   if (!doc.expiresField) return null;
   const value = profile?.[doc.expiresField];
   if (!value) return null;
-  const days = Math.floor((new Date(value) - Date.now()) / (24 * 3600 * 1000));
+  // Por días de calendario en la hora local: `new Date("2027-03-01")` es la
+  // medianoche UTC y el mismo 1-mar (último día válido para el servidor) ya
+  // salía «Caducado».
+  const [y, m, d] = String(value).slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return null;
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((Date.UTC(y, m - 1, d) - today) / (24 * 3600 * 1000));
   if (days < 0) return "expired";
   if (days <= 15) return "soon";
   return "ok";

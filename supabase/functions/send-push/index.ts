@@ -146,16 +146,57 @@ function clientPhaseText(order: PhaseOrder): [string, string] | null {
   }
 }
 
+/**
+ * Interruptor del móvil (Perfil → Notificaciones) que gobierna cada aviso.
+ * Copia de la regla de mobile/lib/push.js. Sin categoría: siempre se envía.
+ */
+const PREF_OF_MODE: Record<string, "status" | "offers" | "news"> = {
+  price_offer: "offers",
+  offer_accepted: "offers",
+  new_request: "offers",
+  news: "news",
+  promo: "news",
+  chat_message: "status",
+  status_changed: "status",
+  driver_assigned: "status",
+  driver_arriving: "status",
+  driver_cancelled: "status",
+  service_scheduled: "status",
+  service_reminder: "status",
+  schedule_response: "status",
+  incident_resolved: "status",
+};
+
+/**
+ * Quita los móviles que apagaron esa categoría (push_tokens.prefs, 0039).
+ * Antes solo lo miraba la app en primer plano: con el móvil bloqueado o la
+ * app cerrada, el aviso salía igual. Si la lectura falla (o falta la columna),
+ * se envía a todos: es mejor un aviso de más que uno perdido.
+ */
+async function respectPrefs(admin: Admin, tokens: string[], mode: unknown): Promise<string[]> {
+  const pref = typeof mode === "string" ? PREF_OF_MODE[mode] : undefined;
+  if (!pref || !tokens.length) return tokens;
+  const { data, error } = await admin.from("push_tokens").select("token, prefs").in("token", tokens);
+  if (error || !data) return tokens;
+  const muted = new Set(
+    data
+      .filter((r: { prefs?: Record<string, unknown> | null }) => r.prefs?.[pref] === false)
+      .map((r: { token: string }) => r.token),
+  );
+  return tokens.filter((t) => !muted.has(t));
+}
+
 /** Envía en lotes de 100 (límite de Expo) y limpia los tokens muertos. */
 async function push(
   admin: Admin,
-  tokens: string[],
+  allTokens: string[],
   title: string,
   body: string,
   data: Record<string, unknown>,
   channelId: string,
   options: PushOptions = {},
 ) {
+  const tokens = await respectPrefs(admin, allTokens, data?.mode);
   if (!tokens.length) return { sent: 0, total: 0 };
 
   let sent = 0;

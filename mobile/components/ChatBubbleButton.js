@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../lib/auth";
 import { countUnread } from "../lib/unread";
 import { useBadges } from "../lib/badges";
@@ -17,6 +18,9 @@ import { colors, radius, spacing } from "../theme";
  * parte escribe, con el «Escribiendo…» encima.
  */
 export default function ChatBubbleButton({ orderId, partnerName, bottom = 24 }) {
+  // Las pantallas que la usan no reservan la barra de abajo del sistema
+  // (Android de 3 botones): sin esto el botón quedaba medio tapado.
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
   const [unread, setUnread] = useState(0);
@@ -43,7 +47,7 @@ export default function ChatBubbleButton({ orderId, partnerName, bottom = 24 }) 
   if (!orderId) return null;
 
   return (
-    <View style={[styles.wrap, { bottom }]} pointerEvents="box-none">
+    <View style={[styles.wrap, { bottom: bottom + insets.bottom }]} pointerEvents="box-none">
       {partnerTyping ? (
         <View style={styles.typing}>
           <Text style={styles.typingText}>

@@ -58,7 +58,10 @@ export default function PickupAuthorization({ order, mode = "client", onChange }
       .select("pickup_authorization")
       .maybeSingle();
     if (error) throw error;
-    onChange?.({ pickup_authorization: data?.pickup_authorization ?? next });
+    // 0 filas (sesión caducada, pedido que ya no es mío) no da error: antes se
+    // enseñaba como guardado sin estarlo.
+    if (!data) throw new Error("No se ha podido guardar. Vuelve a abrir el pedido e inténtalo de nuevo.");
+    onChange?.({ pickup_authorization: data.pickup_authorization ?? next });
   };
 
   const add = async source => {

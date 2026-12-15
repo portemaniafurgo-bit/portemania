@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { PanResponder, Platform, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import ViewShot from "react-native-view-shot";
-import { Button, Caption } from "./ui";
+import { Button, Caption, ErrorText } from "./ui";
 import { colors, radius, spacing } from "../theme";
 
 /**
@@ -51,10 +51,20 @@ export default function SignaturePad({ onCapture, capturing, onSigningChange }) 
     }),
   ).current;
 
+  const [captureError, setCaptureError] = useState("");
+  // Un toque suelto (al empezar a desplazar la pantalla) no es una firma.
+  const inked = paths.reduce((n, p) => n + (p.match(/ L /g) || []).length, 0) >= 8;
+
   const capture = async () => {
-    // result: "base64" evita pasar por un fichero temporal.
-    const base64 = await shotRef.current?.capture();
-    if (base64) onCapture(base64);
+    setCaptureError("");
+    try {
+      // result: "base64" evita pasar por un fichero temporal.
+      const base64 = await shotRef.current?.capture();
+      if (base64) onCapture(base64);
+      else setCaptureError("No se pudo guardar la firma. Inténtalo otra vez.");
+    } catch {
+      setCaptureError("No se pudo guardar la firma. Inténtalo otra vez.");
+    }
   };
 
   return (
@@ -75,13 +85,14 @@ export default function SignaturePad({ onCapture, capturing, onSigningChange }) 
         </View>
       </ViewShot>
       <Caption>El receptor firma con el dedo dentro del recuadro.</Caption>
+      {captureError ? <ErrorText>{captureError}</ErrorText> : null}
       <View style={{ flexDirection: "row", gap: spacing.sm }}>
         <Button title="Borrar" variant="plain" onPress={() => setPaths([])} style={{ flex: 1 }} />
         <Button
           title="Confirmar firma"
           onPress={capture}
           loading={capturing}
-          disabled={paths.length === 0}
+          disabled={!inked}
           style={{ flex: 2 }}
         />
       </View>

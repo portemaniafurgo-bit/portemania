@@ -23,7 +23,7 @@ import { distanceKm } from "../../lib/eta";
 import { euro } from "../../lib/money";
 import { DEFAULT_TARIFFS, fetchTariffs } from "../../lib/tariffs";
 import { commissionPctOf, counterGrossOf, netFromGross, stepNet } from "../../lib/commission";
-import { stopTracking } from "../../lib/tracking";
+import { stopTrackingIfIdle } from "../../lib/tracking";
 import { ACTIVE_STATUSES, isActiveJob, isUpcomingJob, overlappingJobs, plannedStartOf } from "../../lib/activeJobs";
 import { alertNewOffer } from "../../lib/sound";
 import EmptyState from "../../components/EmptyState";
@@ -383,6 +383,19 @@ export default function Ofertas() {
           }, 400);
         },
       )
+      // Mis contraofertas: si el cliente la rechaza, la tarjeta debe dejar
+      // de decir «Tu contraoferta…» sin esperar a cambiar de pestaña.
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "price_offers", filter: `driver_id=eq.${user.id}` },
+        () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            load();
+            loadMyOffers();
+          }, 400);
+        },
+      )
       .subscribe();
     return () => {
       clearTimeout(timer);
@@ -401,7 +414,13 @@ export default function Ofertas() {
       setProfile(prev => ({ ...prev, is_available: value }));
       // Al desconectarse deja de compartir posición: seguir emitiendo cuando ya
       // no se trabaja es gastar batería y publicar dónde está sin motivo.
-      if (!value) await stopTracking();
+      // Pero SOLO si no tiene un servicio en marcha: «No disponible» es para
+      // no recibir ofertas nuevas, y apagar el GPS a mitad de un servicio
+      // dejaba al cliente con la furgoneta congelada (revisión 15-dic-2026).
+      if (!value) await stopTrackingIfIdle(user?.id).catch(() => {});
+    } else {
+      // Antes no se decía nada: el interruptor volvía solo y parecía roto.
+      setError("No se pudo cambiar tu disponibilidad. Revisa la conexión y vuelve a intentarlo.");
     }
     setSaving(false);
   };
@@ -454,6 +473,14 @@ export default function Ofertas() {
     await load();
     setRefreshing(false);
   };
+
+  // El pedido desapareció de la lista con la hoja abierta (otro conductor lo
+  // aceptó o el cliente lo canceló): se cierra, en vez de dejar un «Enviar»
+  // que no hace nada. (Antes de cualquier return: es un hook.)
+  const counterGone = counterFor != null && orders != null && !orders.some(o => o.id === counterFor);
+  useEffect(() => {
+    if (counterGone && !negotiating) setCounterFor(null);
+  }, [counterGone, negotiating]);
 
   // Primera carga fallida: se pinta la pantalla con el aviso de reintentar en
   // vez de dejar "Buscando pedidos…" para siempre.

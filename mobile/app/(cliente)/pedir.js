@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -136,6 +136,17 @@ export default function Pedir() {
   // Suelo de la oferta: nunca por debajo de 30 €, ni del 60 % de la tarifa.
   const floor = offerFloor(quote.total);
   const offer = form.proposed_price ? Number(form.proposed_price) : null;
+  const offerMax = Math.ceil(quote.total * 1.5);
+
+  // Si el precio cerrado cambia (quita la ayuda, cambia la tarjeta, otro
+  // servicio...), la oferta hecha sobre el precio viejo ya no vale: se quita
+  // para no publicar, por ejemplo, 85 € sobre un servicio que ahora cuesta 49 €.
+  const lastTotal = useRef(quote.total);
+  useEffect(() => {
+    const prev = lastTotal.current;
+    lastTotal.current = quote.total;
+    if (prev > 0 && prev !== quote.total && form.proposed_price) update("proposed_price", "");
+  }, [quote.total]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Avisos en rojo de lo que falta, mientras se escribe y no solo al pulsar.
   const minDescription = service.key === "paquete" ? 5 : 10;
@@ -248,6 +259,12 @@ export default function Pedir() {
     setError("");
     // Programado a medias: mejor frenar aquí que crear un pedido "para ahora"
     // cuando el cliente creía haberlo dejado para el sábado.
+    // Fotos aún subiendo: si se publica ya, las que faltan acababan colgadas
+    // del SIGUIENTE pedido.
+    if (uploading) {
+      setError("Espera un momento: aún se están subiendo las fotos.");
+      return;
+    }
     if (scheduling && !scheduledAt) {
       setError("Elige el día y la hora del pedido programado.");
       return;
@@ -255,6 +272,10 @@ export default function Pedir() {
     // El servidor valida el suelo igualmente; frenar aquí da un mensaje mejor.
     if (offer && offer < floor) {
       setError(`Tu oferta es demasiado baja: el mínimo para este servicio es ${euro(floor)}.`);
+      return;
+    }
+    if (offer && offer > offerMax) {
+      setError(`Tu oferta pasa del máximo para este servicio (${euro(offerMax)}). Ajústala.`);
       return;
     }
     setSending(true);
@@ -304,7 +325,7 @@ export default function Pedir() {
       message: "¿De dónde sale la imagen?",
       actions: [
         { text: "Cámara", onPress: async () => addSafely(takePhoto) },
-        { text: "Galería", onPress: async () => addSafely(pickPhotos) },
+        { text: "Galería", onPress: async () => addSafely(() => pickPhotos(MAX_PHOTOS - photos.length)) },
         { text: "Cancelar", style: "cancel" },
       ],
     });
@@ -328,6 +349,11 @@ export default function Pedir() {
           onPress: async () => {
             await clearDraft();
             setStep(0);
+            // «Programar» y el error viejo también se van: si no, seguía
+            // marcado y bloqueaba con «Elige el día y la hora».
+            setWantSchedule(false);
+            setIosScheduleOpen(false);
+            setError("");
           },
         },
         { text: "Seguir aquí", style: "cancel" },
@@ -813,7 +839,7 @@ export default function Pedir() {
               <OfferControl
                 value={offer ?? quote.total}
                 min={floor}
-                max={Math.ceil(quote.total * 1.5)}
+                max={offerMax}
                 closed={quote.total}
                 enabled={offer != null}
                 onToggle={on => update("proposed_price", on ? String(quote.total) : "")}

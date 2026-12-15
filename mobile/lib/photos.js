@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { Alert, Linking, Platform } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { decode } from "base64-arraybuffer";
@@ -45,10 +45,31 @@ export async function uploadPhoto(uri) {
   return data.publicUrl;
 }
 
+/**
+ * Permiso negado: antes se devolvía [] sin decir nada y el botón «parecía no
+ * hacer nada» (el conductor no podía cerrar una entrega con foto obligatoria
+ * ni subir sus documentos). Ahora se explica y se ofrece abrir Ajustes.
+ */
+function explainDenied(what) {
+  Alert.alert(
+    `Sin permiso para ${what}`,
+    `ClicyVoy no puede usar ${what === "la cámara" ? "la cámara" : "tus fotos"}. Dale permiso en Ajustes para continuar.`,
+    [
+      { text: "Ahora no", style: "cancel" },
+      { text: "Abrir Ajustes", onPress: () => Linking.openSettings().catch(() => {}) },
+    ],
+  );
+}
+
 /** Abre la cámara. Devuelve [] si el usuario cancela o deniega el permiso. */
 export async function takePhoto() {
   const permission = await ImagePicker.requestCameraPermissionsAsync();
-  if (!permission.granted) return [];
+  if (!permission.granted) {
+    // Solo si ya no se puede volver a preguntar (si acaba de decir que no,
+    // no se le insiste).
+    if (!permission.canAskAgain) explainDenied("la cámara");
+    return [];
+  }
   const result = await ImagePicker.launchCameraAsync({ quality: 1, mediaTypes: ["images"] });
   return result.canceled ? [] : result.assets.map(a => a.uri);
 }
@@ -63,8 +84,12 @@ export async function takePhoto() {
 export async function pickPhotos(limit = 6) {
   if (Platform.OS !== "ios") {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) return [];
+    if (!permission.granted) {
+      if (!permission.canAskAgain) explainDenied("la galería");
+      return [];
+    }
   }
+  if (limit <= 0) return [];
   const result = await ImagePicker.launchImageLibraryAsync({
     quality: 1,
     mediaTypes: ["images"],

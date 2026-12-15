@@ -11,6 +11,7 @@ import { bizumOption, useBizum } from "../../lib/bizum";
 import DeleteAccount from "../../components/DeleteAccount";
 import NotificationPrefs from "../../components/NotificationPrefs";
 import PartnerEntryRow from "../../components/partners/PartnerEntryRow";
+import { isStaffRole } from "../../lib/partners";
 import { SettingsGroup, SettingsRow } from "../../components/SettingsRow";
 import { Caption, Heading, Screen, Title } from "../../components/ui";
 import { colors, radius, spacing } from "../../theme";
@@ -136,14 +137,23 @@ export default function Perfil() {
       </SettingsGroup>
 
       <SettingsGroup>
-        <SettingsRow icon="log-out-outline" label="Cerrar sesión" onPress={signOut} />
+        {/* Solo para el personal: a un cliente no le sirve y le lleva a un
+            panel que no puede abrir. */}
         <SettingsRow
-          icon="information-circle-outline"
-          label="Administrar pedidos o tarifas"
-          hint="El panel de administración sigue siendo web"
-          onPress={() => Linking.openURL("https://clicyvoy.es/admin")}
-          last
+          icon="log-out-outline"
+          label="Cerrar sesión"
+          onPress={signOut}
+          last={!isStaffRole(role, user?.email)}
         />
+        {isStaffRole(role, user?.email) ? (
+          <SettingsRow
+            icon="information-circle-outline"
+            label="Administrar pedidos o tarifas"
+            hint="El panel de administración sigue siendo web"
+            onPress={() => Linking.openURL("https://clicyvoy.es/admin")}
+            last
+          />
+        ) : null}
       </SettingsGroup>
 
       <DeleteAccount />

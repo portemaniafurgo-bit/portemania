@@ -11,7 +11,7 @@ import { useBadges } from "../../lib/badges";
 import { euro } from "../../lib/money";
 import { format, isToday, isYesterday } from "date-fns";
 import { es } from "date-fns/locale";
-import { Button, Caption, Card, Heading, Loading, Title } from "../../components/ui";
+import { Button, Caption, Card, ErrorText, Heading, Loading, Title } from "../../components/ui";
 import EmptyState from "../../components/EmptyState";
 import ServiceIcon from "../../components/ServiceIcon";
 import { Ionicons } from "@expo/vector-icons";
@@ -69,6 +69,7 @@ export default function MisPedidos() {
     ["active", "delivered", "cancelled"].includes(filterParam) ? filterParam : "active",
   );
   const [unread, setUnread] = useState({});
+  const [loadFailed, setLoadFailed] = useState(false);
   // Novedades por pedido (contraoferta, cancelación del conductor, fecha
   // propuesta) y versión del chat: vienen del canal único de lib/badges.js.
   const { newsIds, version } = useBadges();
@@ -81,12 +82,20 @@ export default function MisPedidos() {
     // los servicios que hace (y los pendientes de otros clientes), y con la
     // cara de cliente le salían aquí mezclados con los suyos — desde donde
     // podía abrir uno de sus servicios y ver la propina «para sí mismo».
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("transport_requests")
       .select("*")
       .eq("created_by_id", user.id)
       .order("created_date", { ascending: false })
       .limit(50);
+    // Sin red NO es «todavía no has pedido nada»: se conserva la lista que
+    // hubiera y se avisa (deslizar hacia abajo para reintentar).
+    if (error) {
+      setLoadFailed(true);
+      setOrders(prev => prev || []);
+      return;
+    }
+    setLoadFailed(false);
     setOrders(data || []);
     setUnread(await countUnread((data || []).map(o => o.id), user?.id));
   }, [user?.id]);
@@ -100,11 +109,20 @@ export default function MisPedidos() {
     const draft = {
       service: order.service_type,
       destination_zone: order.destination_zone,
+      // Sin la zona de recogida, un paquete Villarrobledo → Albacete se
+      // repetía como si recogiera en Albacete y no dejaba avanzar.
+      origin_zone: order.origin_zone,
+      origin_lat: order.origin_lat,
+      origin_lng: order.origin_lng,
+      destination_lat: order.destination_lat,
+      destination_lng: order.destination_lng,
       client_name: order.client_name,
       client_phone: order.client_phone,
       origin_address: order.origin_address,
       destination_address: order.destination_address,
-      stops: order.stops || [],
+      // Las paradas no se copian: el asistente no las enseña y se cobraban
+      // sin que el cliente las viera.
+      stops: [],
       cargo_description: order.cargo_description,
       items_count: order.items_count,
       needs_help: order.needs_help,
@@ -180,7 +198,11 @@ export default function MisPedidos() {
           ))}
         </View>
 
-        {visible.length === 0 ? (
+        {loadFailed ? (
+          <ErrorText>No hemos podido actualizar tus pedidos. Revisa la conexión y desliza hacia abajo para reintentar.</ErrorText>
+        ) : null}
+
+        {visible.length === 0 && !loadFailed ? (
           <EmptyState
             title={orders.length === 0 ? "Todavía no has pedido nada" : "Nada en esta pestaña"}
             hint={orders.length === 0 ? "Tu primer porte está a un minuto: pide desde la pestaña Pedir." : undefined}

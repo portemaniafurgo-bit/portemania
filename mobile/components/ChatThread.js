@@ -61,7 +61,9 @@ export default function ChatThread({ orderId, partnerRole }) {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   // Texto del último mensaje que no se pudo enviar, para reintentarlo.
-  const [failed, setFailed] = useState(null);
+  // Mensajes que no salieron (todos, no solo el último): enviar otro ya no
+  // borra el que falló antes.
+  const [failed, setFailed] = useState([]);
   const scrollRef = useRef(null);
 
   // Mientras este chat está delante, el aviso push de un mensaje suyo no se
@@ -91,7 +93,7 @@ export default function ChatThread({ orderId, partnerRole }) {
   const sendText = async (text = draft) => {
     if (!text.trim()) return;
     setError("");
-    setFailed(null);
+    setFailed(prev => prev.filter(t => t !== text));
     try {
       await send(text);
       setDraft("");
@@ -99,7 +101,7 @@ export default function ChatThread({ orderId, partnerRole }) {
       // Canvas 2g: el mensaje que no salió se queda EN LA CONVERSACIÓN, en
       // gris, con «Reintentar» debajo. Perderlo al fallar la red es lo que
       // hace que la gente escriba lo mismo tres veces.
-      setFailed(text);
+      setFailed(prev => (prev.includes(text) ? prev : [...prev, text]));
       setDraft("");
     }
   };
@@ -209,18 +211,18 @@ export default function ChatThread({ orderId, partnerRole }) {
           )}
 
           {/* Mensaje que no salió: se queda a la vista con su reintento */}
-          {failed ? (
-            <View style={{ alignSelf: "flex-end", alignItems: "flex-end", gap: 3 }}>
+          {failed.map(text => (
+            <View key={text} style={{ alignSelf: "flex-end", alignItems: "flex-end", gap: 3 }}>
               <View style={[styles.bubble, styles.bubbleFailed]}>
-                <Text style={styles.bubbleText}>{failed}</Text>
+                <Text style={styles.bubbleText}>{text}</Text>
               </View>
-              <Pressable onPress={() => sendText(failed)}>
+              <Pressable onPress={() => sendText(text)}>
                 <Caption style={{ color: colors.destructive }}>
                   No se ha enviado · <Text style={styles.retry}>Reintentar</Text>
                 </Caption>
               </Pressable>
             </View>
-          ) : null}
+          ))}
 
           {error ? (
             <Caption style={{ color: colors.destructive, textAlign: "center" }}>{error}</Caption>

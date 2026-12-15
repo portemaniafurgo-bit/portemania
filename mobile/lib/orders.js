@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
 import { supabase } from "./supabase";
 import { uploadPhoto } from "./photos";
 
@@ -58,35 +59,66 @@ export function useOrder(orderId) {
   const [order, setOrder] = useState(null);
   const [driver, setDriver] = useState(null);
   const [loading, setLoading] = useState(true);
+  const driverIdRef = useRef(null);
+  const fetchRef = useRef(null);
 
   const loadDriver = useCallback(async driverId => {
     if (!driverId) return;
     // Fila más antigua: la original del conductor. Con el orden por defecto
     // (-created_date) saldría un duplicado vacío si lo hubiera.
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("driver_profiles")
       .select("*")
       .eq("created_by_id", driverId)
       .order("created_date", { ascending: true })
       .limit(1);
-    setDriver(data?.[0] || null);
+    // Si la lectura falla o llega vacía (sin red un momento, socket a medio
+    // reconectar), se conserva el conductor que ya había. Antes se ponía a
+    // null: el seguimiento se reiniciaba y la furgoneta desaparecía del mapa
+    // hasta la siguiente recarga, dejando solo la línea (bug real, 15-dic-2026).
+    // Se olvida el id para que el siguiente evento del pedido lo vuelva a intentar.
+    if (error || !data?.[0]) {
+      if (driverIdRef.current === driverId) driverIdRef.current = null;
+      return;
+    }
+    setDriver(data[0]);
   }, []);
 
   useEffect(() => {
     if (!orderId) return;
     let active = true;
 
-    supabase
-      .from("transport_requests")
-      .select("*")
-      .eq("id", orderId)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (!active) return;
-        setOrder(data);
-        setLoading(false);
-        if (data?.driver_id) loadDriver(data.driver_id);
-      });
+    // Lectura del pedido. Se repite al volver a la app (Realtime no repite
+    // los eventos perdidos en segundo plano: un pedido cancelado o entregado
+    // mientras tanto dejaba la pantalla vieja) y, si falla por red, se
+    // reintenta en vez de decir «no hemos encontrado este pedido».
+    let retry = null;
+    const fetchOrder = () => {
+      clearTimeout(retry);
+      supabase
+        .from("transport_requests")
+        .select("*")
+        .eq("id", orderId)
+        .maybeSingle()
+        .then(({ data, error }) => {
+          if (!active) return;
+          if (error) {
+            retry = setTimeout(fetchOrder, 4000);
+            return;
+          }
+          setOrder(data);
+          setLoading(false);
+          if (data?.driver_id && data.driver_id !== driverIdRef.current) {
+            driverIdRef.current = data.driver_id;
+            loadDriver(data.driver_id);
+          }
+        });
+    };
+    fetchRef.current = fetchOrder;
+    fetchOrder();
+    const appSub = AppState.addEventListener("change", state => {
+      if (state === "active") fetchOrder();
+    });
 
     const channel = supabase
       .channel(uniqueChannel(`order-${orderId}`))
@@ -96,16 +128,27 @@ export function useOrder(orderId) {
         payload => {
           if (!active) return;
           setOrder(prev => ({ ...prev, ...payload.new }));
-          if (payload.new?.driver_id) loadDriver(payload.new.driver_id);
+          // El conductor solo se relee si CAMBIA (asignado o reasignado):
+          // cada fase y cada campo del pedido disparan este evento.
+          const nextDriverId = payload.new?.driver_id;
+          if (nextDriverId && nextDriverId !== driverIdRef.current) {
+            driverIdRef.current = nextDriverId;
+            loadDriver(nextDriverId);
+          }
         },
       )
       .subscribe();
 
     return () => {
       active = false;
+      clearTimeout(retry);
+      appSub.remove();
+      fetchRef.current = null;
       supabase.removeChannel(channel);
     };
   }, [orderId, loadDriver]);
+
+  const reload = useCallback(() => fetchRef.current?.(), []);
 
   // Aplicar en local el resultado de un update PROPIO sin esperar al evento
   // Realtime: si el canal se cayó (MIUI congela sockets), la pantalla se
@@ -114,7 +157,7 @@ export function useOrder(orderId) {
     if (patch) setOrder(prev => (prev ? { ...prev, ...patch } : patch));
   }, []);
 
-  return { order, driver, loading, patchOrder };
+  return { order, driver, loading, patchOrder, reload };
 }
 
 /** Milisegundos de una marca ISO, o null. */
@@ -127,6 +170,31 @@ function timeOf(iso) {
 // compañía los congelan) y se pregunta la fila directamente cada 15 s.
 const LIVE_SILENCE_MS = 20_000;
 const SAFETY_POLL_MS = 15_000;
+
+/**
+ * Relojes distintos (bug real, 15-dic-2026: «pone ubicación de hace 3 min y el
+ * conductor tiene la ubicación puesta»). La marca de la posición la pone el
+ * móvil del conductor y la antigüedad se mide con el reloj de ESTE móvil: si
+ * el del conductor va atrasado unos minutos, cada posición recién llegada
+ * parece de hace minutos y la etiqueta y la furgoneta se quedan en «vieja».
+ *
+ * Arreglo: de las últimas posiciones que han llegado EN VIVO se mira el menor
+ * retraso (llegada menos hora del fix). Si ni la más rápida baja de 10 s, no
+ * es la red (que tarda uno o dos): es el reloj, y se descuenta. Una posición
+ * de verdad vieja (un lote que llega tarde tras un túnel) no rebaja ese
+ * mínimo, así que se sigue viendo como vieja.
+ */
+const LAG_WINDOW = 8;
+const CLOCK_LAG_MIN_MS = 10_000;
+const NETWORK_LAG_MS = 2_000;
+
+/** Hora (ISO) con la que se mide la frescura: la del fix, corregida por reloj. */
+export function seenAtFor(fixMs, lags) {
+  if (fixMs == null) return null;
+  const minLag = lags.length ? Math.min(...lags) : 0;
+  const skew = minLag > CLOCK_LAG_MIN_MS ? minLag - NETWORK_LAG_MS : 0;
+  return new Date(fixMs + skew).toISOString();
+}
 
 /**
  * Posición del conductor en vivo. Se suscribe a SU fila de driver_profiles, así
@@ -149,7 +217,11 @@ export function useDriverLocation(driver, { active = true } = {}) {
   const pollEnabledRef = useRef(active);
   pollEnabledRef.current = active;
 
-  const accept = useCallback(row => {
+  // Retrasos (llegada aquí menos hora del fix) de las últimas posiciones que
+  // llegaron EN VIVO. Ver seenAtFor.
+  const lagsRef = useRef([]);
+
+  const accept = useCallback((row, { live = false } = {}) => {
     const lat = Number(row?.current_lat);
     const lng = Number(row?.current_lng);
     if (!lat || !lng || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
@@ -165,7 +237,11 @@ export function useDriverLocation(driver, { active = true } = {}) {
       // La misma posición otra vez (fila inicial repetida, sondeo): nada que pintar.
       if (prev.lat === lat && prev.lng === lng && prev.updatedAt === updatedAt) return;
     }
-    const next = { lat, lng, updatedAt };
+    const fixMs = timeOf(updatedAt);
+    if (live && fixMs != null) {
+      lagsRef.current = [...lagsRef.current, Date.now() - fixMs].slice(-LAG_WINDOW);
+    }
+    const next = { lat, lng, updatedAt, seenAt: seenAtFor(fixMs, lagsRef.current) };
     shownRef.current = next;
     setLocation(next);
   }, []);
@@ -173,6 +249,7 @@ export function useDriverLocation(driver, { active = true } = {}) {
   // Canal + sondeo de rescate: dependen SOLO del id del conductor.
   useEffect(() => {
     shownRef.current = null;
+    lagsRef.current = [];
     setLocation(null);
     const driverId = driver?.id;
     if (!driverId) return;
@@ -190,28 +267,38 @@ export function useDriverLocation(driver, { active = true } = {}) {
           // Solo los eventos cuentan como "el socket vive": así el sondeo
           // sigue mientras el canal esté mudo.
           lastEventAt = Date.now();
-          accept(payload.new);
+          accept(payload.new, { live: true });
         },
       )
       .subscribe();
 
-    const poll = setInterval(async () => {
-      if (!active || !pollEnabledRef.current || Date.now() - lastEventAt < LIVE_SILENCE_MS) return;
+    const fetchNow = async () => {
       try {
         const { data } = await supabase
           .from("driver_profiles")
           .select("current_lat, current_lng, location_updated_at")
           .eq("id", driverId)
           .maybeSingle();
-        if (active && data) accept(data);
+        if (active && data) accept(data, { live: true });
       } catch {
         /* sin red: se reintenta en el siguiente turno */
       }
+    };
+    const poll = setInterval(() => {
+      if (!active || !pollEnabledRef.current || Date.now() - lastEventAt < LIVE_SILENCE_MS) return;
+      fetchNow();
     }, SAFETY_POLL_MS);
+    // Al volver a la app (estaba en segundo plano o con la pantalla
+    // bloqueada) se pregunta YA: el socket suele haber muerto mientras tanto
+    // y, sin esto, la furgoneta se veía en el sitio viejo hasta 15-35 s.
+    const appSub = AppState.addEventListener("change", state => {
+      if (state === "active" && active && pollEnabledRef.current) fetchNow();
+    });
 
     return () => {
       active = false;
       clearInterval(poll);
+      appSub.remove();
       supabase.removeChannel(channel);
     };
   }, [driver?.id, accept]);
@@ -236,15 +323,30 @@ export function useChat(orderId, { user, role }) {
     if (!orderId) return;
     let active = true;
 
-    supabase
-      .from("chat_messages")
-      .select("*")
-      .eq("request_id", orderId)
-      .order("created_date", { ascending: true })
-      .limit(200)
-      .then(({ data }) => {
-        if (active) setMessages(data || []);
-      });
+    // Los 200 MÁS RECIENTES (antes salían los 200 más viejos y en un chat
+    // largo faltaban los nuevos). Se relee al volver a la app: Realtime no
+    // repite lo que llegó con la app en segundo plano.
+    const fetchMessages = () =>
+      supabase
+        .from("chat_messages")
+        .select("*")
+        .eq("request_id", orderId)
+        .order("created_date", { ascending: false })
+        .limit(200)
+        .then(({ data, error }) => {
+          if (!active || error || !data) return;
+          const fresh = data.slice().reverse();
+          setMessages(prev => {
+            const ids = new Set(fresh.map(m => m.id));
+            // Lo que llegó en vivo y aún no sale en la lectura se conserva.
+            const extra = prev.filter(m => !ids.has(m.id) && m.created_date > (fresh[fresh.length - 1]?.created_date || ""));
+            return [...fresh, ...extra];
+          });
+        });
+    fetchMessages();
+    const appSub = AppState.addEventListener("change", state => {
+      if (state === "active") fetchMessages();
+    });
 
     const channel = supabase
       .channel(uniqueChannel(`chat-${orderId}`))
@@ -261,6 +363,7 @@ export function useChat(orderId, { user, role }) {
 
     return () => {
       active = false;
+      appSub.remove();
       supabase.removeChannel(channel);
     };
   }, [orderId]);

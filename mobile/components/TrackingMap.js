@@ -171,8 +171,13 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
   // vacía o se pierde al moverse: la furgoneta desaparecía y solo quedaba la
   // línea (bug real, 11-dic-2026). Una imagen la dibuja el propio mapa y no
   // depende de fuentes de iconos ni de cuándo se congela la vista.
+  // Una `key` por color: al pasar de «en vivo» a «vieja» (o al revés) se
+  // pone un marcador NUEVO en vez de cambiarle la imagen al que hay. En
+  // Android cambiar `image` a un marcador ya pintado lo dejaba, a veces, sin
+  // dibujo: la furgoneta desaparecía y solo quedaba la línea (15-dic-2026).
   return (
     <Marker
+      key={stale ? "driver-stale" : "driver-live"}
       identifier="driver"
       coordinate={toLatLng(shown)}
       // Pin redondo: el punto es su centro (Google ancla abajo por defecto).
@@ -191,6 +196,7 @@ const DriverMarker = memo(function DriverMarker({ position, stale }) {
 function TargetMarker({ target, targetKind }) {
   return (
     <Marker
+      key={targetKind === "pickup" ? "target-pickup" : "target-dropoff"}
       identifier="target"
       coordinate={toLatLng(target)}
       anchor={{ x: 0.5, y: 0.5 }}
@@ -333,8 +339,10 @@ export default function TrackingMap({
   // `tick` no se usa dentro: está en las dependencias para recalcular la
   // antigüedad aunque no llegue posición nueva.
   const freshness = useMemo(
-    () => (driverLocation ? locationFreshness(driverLocation.updatedAt) : null),
-    [hasDriver, driverLocation?.updatedAt, tick],
+    // seenAt: la hora del fix corregida si el reloj del conductor va desfasado
+    // (lib/orders.js, seenAtFor). En la pantalla del conductor no hace falta.
+    () => (driverLocation ? locationFreshness(driverLocation.seenAt || driverLocation.updatedAt) : null),
+    [hasDriver, driverLocation?.seenAt, driverLocation?.updatedAt, tick],
   );
 
   /**

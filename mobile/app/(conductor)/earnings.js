@@ -12,7 +12,7 @@ import { serviceOf } from "../../lib/services";
 import { commissionPctOf, driverNetOf } from "../../lib/commission";
 import { bizumToPlatformNow, useBizum } from "../../lib/bizum";
 import { euro, rating1 } from "../../lib/money";
-import { Caption, Card, Loading, Title } from "../../components/ui";
+import { Caption, Card, ErrorText, Loading, Title } from "../../components/ui";
 import { useBottomPadding } from "../../lib/layout";
 import { colors, radius, spacing } from "../../theme";
 
@@ -40,18 +40,28 @@ export default function Ganancias() {
   const [refreshing, setRefreshing] = useState(false);
   const bizumPlatform = bizumToPlatformNow(useBizum());
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Hasta 1000: con 100 (entregados y cancelados juntos), un conductor con
+  // más servicios veía un «Total ganado» menor del real.
   const load = useCallback(async () => {
-    const [{ data }, t] = await Promise.all([
+    const [{ data, error }, t] = await Promise.all([
       supabase
         .from("transport_requests")
         .select("id, status, service_type, final_price, estimated_price, commission_pct, payment_method, tip_amount, created_date, delivery_time, destination_address, client_rating")
         .eq("driver_id", user.id)
         .in("status", ["delivered", "cancelled"])
         .order("created_date", { ascending: false })
-        .limit(100),
+        .limit(1000),
       fetchTariffs(),
     ]);
-    setJobs(data || []);
+    // Un fallo de red no es «0 €»: se conserva lo que hubiera y se avisa.
+    if (error) {
+      setLoadFailed(true);
+      setJobs(prev => prev || []);
+    } else {
+      setLoadFailed(false);
+      setJobs(data || []);
+    }
     setTariffs(t);
   }, [user?.id]);
 
@@ -76,11 +86,14 @@ export default function Ganancias() {
     j.status === "delivered" ? driverNetOf(j, tariffs) + (Number(j.tip_amount) || 0) : 0;
 
   const delivered = jobs.filter(j => j.status === "delivered");
+  // Se cuenta el día en que se HIZO el servicio, no el día en que se pidió
+  // (un programado pedido el 28-nov y hecho el 2-dic es de diciembre).
+  const doneAt = j => j.delivery_time || j.created_date;
   const total = delivered.reduce((acc, j) => acc + amountOf(j), 0);
   const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
   const monthStart = startOfMonth(new Date());
-  const week = delivered.filter(j => j.created_date && isAfter(new Date(j.created_date), weekStart));
-  const month = delivered.filter(j => j.created_date && isAfter(new Date(j.created_date), monthStart));
+  const week = delivered.filter(j => doneAt(j) && isAfter(new Date(doneAt(j)), weekStart));
+  const month = delivered.filter(j => doneAt(j) && isAfter(new Date(doneAt(j)), monthStart));
 
   // Barras de los últimos 7 días, de lunes a domingo como en el canvas.
   const days = [];
@@ -89,7 +102,7 @@ export default function Ganancias() {
     date.setDate(date.getDate() - i);
     const key = format(date, "yyyy-MM-dd");
     const amount = delivered
-      .filter(j => j.created_date && format(new Date(j.created_date), "yyyy-MM-dd") === key)
+      .filter(j => doneAt(j) && format(new Date(doneAt(j)), "yyyy-MM-dd") === key)
       .reduce((acc, j) => acc + amountOf(j), 0);
     // getDay(): 0 = domingo. El canvas empieza en lunes.
     days.push({ letter: DAY_LETTERS[(date.getDay() + 6) % 7], amount, today: i === 0 });
@@ -181,7 +194,10 @@ export default function Ganancias() {
 
         {/* Últimos servicios */}
         <Text style={styles.overline}>Últimos servicios</Text>
-        {jobs.length === 0 ? (
+        {loadFailed ? (
+          <ErrorText>No hemos podido actualizar tus ganancias. Revisa la conexión y desliza hacia abajo para reintentar.</ErrorText>
+        ) : null}
+        {jobs.length === 0 && !loadFailed ? (
           <Card>
             <Caption>Cuando termines tu primer servicio verás aquí lo que has ganado.</Caption>
           </Card>

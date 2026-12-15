@@ -199,6 +199,7 @@ export default function PerfilConductor() {
     }
     setError("");
     const iso = `${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+    if (profile?.[doc.expiresField] === iso) return; // sin cambios
     const { error: err } = await supabase
       .from("driver_profiles")
       .update({ [doc.expiresField]: iso })
@@ -207,7 +208,18 @@ export default function PerfilConductor() {
       setError("No se pudo guardar la fecha: " + err.message);
       return;
     }
+    const wasVerified = profile?.status === "verified";
     setProfile(prev => ({ ...prev, [doc.expiresField]: iso }));
+    // El servidor recalcula la caducidad al momento y manda la fecha nueva a
+    // revisión (0039): se relee para enseñar el estado real.
+    await load();
+    if (wasVerified) {
+      dialog.show({
+        title: "Fecha enviada a revisión",
+        message:
+          "El equipo de ClicyVoy comprobará el documento. Mientras tanto tu perfil queda «En revisión». Si has renovado el documento, sube también la foto nueva.",
+      });
+    }
   };
 
   const chooseSource = doc => {
@@ -260,7 +272,12 @@ export default function PerfilConductor() {
             ) : profile ? (
               <View style={[styles.verifiedChip, { backgroundColor: colors.warningBg }]}>
                 <Text style={[styles.verifiedText, { color: colors.warning }]}>
-                  {profile.status === "pending" ? "Pendiente" : profile.status}
+                  {{
+                    pending: "Pendiente",
+                    pending_verification: "En revisión",
+                    suspended: "Suspendido",
+                    rejected: "Rechazado",
+                  }[profile.status] || "Pendiente"}
                 </Text>
               </View>
             ) : null}
@@ -350,20 +367,29 @@ export default function PerfilConductor() {
             <Field
               label="NIF / NIE"
               value={fiscal.tax_id}
-              onChangeText={v => setFiscal(f => ({ ...f, tax_id: v }))}
+              onChangeText={v => {
+                setFiscalSaved(false);
+                setFiscal(f => ({ ...f, tax_id: v }));
+              }}
               placeholder="02123456X"
               autoCapitalize="characters"
             />
             <Field
               label="Nombre fiscal"
               value={fiscal.fiscal_name}
-              onChangeText={v => setFiscal(f => ({ ...f, fiscal_name: v }))}
+              onChangeText={v => {
+                setFiscalSaved(false);
+                setFiscal(f => ({ ...f, fiscal_name: v }));
+              }}
               placeholder="Como aparece en tu alta de autónomo"
             />
             <Field
               label="Dirección fiscal"
               value={fiscal.fiscal_address}
-              onChangeText={v => setFiscal(f => ({ ...f, fiscal_address: v }))}
+              onChangeText={v => {
+                setFiscalSaved(false);
+                setFiscal(f => ({ ...f, fiscal_address: v }));
+              }}
               placeholder="Calle, número, CP y población"
             />
             <Button

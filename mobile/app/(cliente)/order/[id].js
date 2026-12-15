@@ -289,10 +289,17 @@ export default function OrderDetail() {
     try {
       // La media del conductor la recalcula un trigger en la BD: escribirla
       // desde aquí chocaba con la RLS (bug que se arregló en la web).
-      await supabase
+      // supabase-js no lanza en un fallo: sin mirar `error`, sin red la
+      // valoración parecía enviada y no se guardaba (revisión 15-dic-2026).
+      const { error: reviewError } = await supabase
         .from("transport_requests")
         .update({ client_rating: rating, client_review: review.trim() || null })
         .eq("id", id);
+      if (reviewError) {
+        setActionError("No se pudo enviar la valoración. Revisa la conexión y vuelve a intentarlo.");
+        return;
+      }
+      setActionError("");
       patchOrder({ client_rating: rating, client_review: review.trim() || null });
       // Al conductor le importa: es su reputación y su siguiente servicio.
       supabase.functions
@@ -308,17 +315,34 @@ export default function OrderDetail() {
    * enterarse de una penalización después de haberla aceptado.
    */
   const cancelOrder = async () => {
-    const { data: fee } = await supabase.rpc("cancellation_fee_now", { p_request_id: id });
+    const { data: fee, error: feeError } = await supabase
+      .rpc("cancellation_fee_now", { p_request_id: id })
+      .then(r => r, err => ({ data: null, error: err }));
+    // Sin respuesta del servidor NO se puede decir «no tiene ningún coste»:
+    // antes, sin red, la penalización salía como 0 y el cliente cancelaba
+    // creyendo que era gratis (revisión 15-dic-2026).
+    if (feeError) {
+      setActionError("No hemos podido comprobar si cancelar tiene coste. Revisa la conexión y vuelve a intentarlo.");
+      return;
+    }
+    setActionError("");
     const penalty = Number(fee) || 0;
+    // Pagado ya con tarjeta: la devolución no es automática, hay que decirlo.
+    const paidNote =
+      order.payment_status === "paid"
+        ? "\n\nYa lo pagaste con tarjeta: escríbenos desde Ayuda y te devolvemos el dinero."
+        : "";
 
     dialog.show({
       title: "Cancelar el pedido",
+      // Sin decir «ya ha salido»: la penalización corre a los pocos minutos de
+      // aceptar, también en un programado para otro día.
       message:
-        penalty > 0
-          ? `${driverFirst} ya ha salido hacia la recogida, así que cancelar ahora tiene una penalización de ${euro(penalty)}.\n\n¿Seguro que quieres cancelar?`
+        (penalty > 0
+          ? `Ya ha pasado el margen gratuito desde que ${driverFirst} aceptó tu pedido, así que cancelar ahora tiene una penalización de ${euro(penalty)}.\n\n¿Seguro que quieres cancelar?`
           : order.driver_id
-            ? "Todavía estás a tiempo: cancelar ahora no tiene ningún coste."
-            : "Se cancelará y dejaremos de buscar conductor. No tiene ningún coste.",
+            ? "Todavía estás a tiempo: si cancelas ahora mismo, no tiene ningún coste."
+            : "Se cancelará y dejaremos de buscar conductor. No tiene ningún coste.") + paidNote,
       actions: [
         {
           text: penalty > 0 ? "Cancelar de todos modos" : "Cancelar pedido",
@@ -371,12 +395,15 @@ export default function OrderDetail() {
           .invoke("send-push", { body: { mode: "client_cancelled", order_id: id } })
           .catch(() => {});
       }
-      if (penalty > 0) {
+      // La penalización real es la que apuntó el servidor al cancelar: si el
+      // margen se acabó mientras el aviso estaba abierto, se dice aquí.
+      const applied = Number(data?.cancellation_fee ?? penalty) || 0;
+      if (applied > 0) {
         dialog.show({
           title: "Pedido cancelado",
           // Sin prometer cuándo se cobra: hoy el servidor no la suma a ningún
           // pedido (0026) y cobrarla es una decisión pendiente del negocio.
-          message: `Queda anotada una penalización de ${euro(penalty)} por cancelar con el conductor ya en camino.`,
+          message: `Queda anotada una penalización de ${euro(applied)} por cancelar con el conductor ya asignado.`,
         });
       }
     } catch (err) {
@@ -499,6 +526,7 @@ export default function OrderDetail() {
             <TrackingMap
               driverLocation={driverLocation}
               target={target}
+              targetKind={goingToPickup ? "pickup" : "dropoff"}
               height={Math.round(Dimensions.get("window").height * 0.7)}
               bare
               onInfo={setMapInfo}
@@ -878,6 +906,9 @@ export default function OrderDetail() {
               loading={savingReview}
               onPress={submitReview}
             />
+            {actionError ? (
+              <Caption style={{ color: colors.destructive, marginTop: spacing.sm }}>{actionError}</Caption>
+            ) : null}
           </Card>
         )}
 
@@ -1002,7 +1033,12 @@ export default function OrderDetail() {
         {/* Cancelar: hasta que la carga esté recogida. Con conductor ya en
             marcha cuesta, y el aviso lo dice antes de aceptar. */}
         {["pending", "scheduled", "accepted", "in_transit"].includes(order.status) && (
-          <Button title="Cancelar el pedido" variant="plain" onPress={cancelOrder} />
+          <>
+            <Button title="Cancelar el pedido" variant="plain" onPress={cancelOrder} />
+            {actionError ? (
+              <Caption style={{ color: colors.destructive, textAlign: "center" }}>{actionError}</Caption>
+            ) : null}
+          </>
         )}
 
         {/* Ya recogida: se resuelve hablando, como en cualquier plataforma. */}
@@ -1019,7 +1055,7 @@ export default function OrderDetail() {
               Penalización por cancelar: {euro(Number(order.cancellation_fee))}
             </Body>
             <Caption>
-              El conductor ya había salido hacia la recogida. Se aplicará en tu próximo servicio.
+              Se canceló con el conductor ya asignado. Se aplicará en tu próximo servicio.
             </Caption>
           </Card>
         ) : null}

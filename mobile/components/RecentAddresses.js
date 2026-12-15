@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
+import { useAuth } from "../lib/auth";
 import { colors, radius, spacing } from "../theme";
 
 /**
@@ -13,12 +14,17 @@ import { colors, radius, spacing } from "../theme";
  */
 export default function RecentAddresses({ field, onPick }) {
   const [addresses, setAddresses] = useState([]);
+  const { user } = useAuth();
 
   useEffect(() => {
     let active = true;
+    // Solo los pedidos propios: la RLS deja a admins y conductores ver pedidos
+    // de otros clientes, y no pueden salir sus casas como "tus direcciones".
+    if (!user?.id) return;
     supabase
       .from("transport_requests")
       .select("origin_address, origin_lat, origin_lng, destination_address, destination_lat, destination_lng")
+      .eq("created_by_id", user.id)
       .order("created_date", { ascending: false })
       .limit(20)
       .then(({ data }) => {
@@ -40,7 +46,7 @@ export default function RecentAddresses({ field, onPick }) {
     return () => {
       active = false;
     };
-  }, [field]);
+  }, [field, user?.id]);
 
   if (!addresses.length) return null;
 

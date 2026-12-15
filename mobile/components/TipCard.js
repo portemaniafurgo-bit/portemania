@@ -4,6 +4,7 @@ import { useStripe } from "@stripe/stripe-react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
 import { euro } from "../lib/money";
+import { STRIPE_PUBLISHABLE_KEY } from "../lib/payments";
 import { Body, Button, Caption, Card, ErrorText, Title } from "./ui";
 import { colors, radius, spacing } from "../theme";
 
@@ -57,7 +58,7 @@ export default function TipCard({ order, driverName }) {
       const { error: initError } = await initPaymentSheet({
         merchantDisplayName: "ClicyVoy",
         paymentIntentClientSecret: data.client_secret,
-        googlePay: { merchantCountryCode: "ES", currencyCode: "EUR", testEnv: true },
+        googlePay: { merchantCountryCode: "ES", currencyCode: "EUR", testEnv: !STRIPE_PUBLISHABLE_KEY.startsWith("pk_live") },
       });
       if (initError) {
         setError("No se pudo abrir el pago: " + initError.message);
@@ -71,11 +72,16 @@ export default function TipCard({ order, driverName }) {
       }
 
       const intentId = data.client_secret.split("_secret")[0];
-      const { data: confirm } = await supabase.functions.invoke("confirm-tip", {
+      const { data: confirm, error: confirmError } = await supabase.functions.invoke("confirm-tip", {
         body: { order_id: order.id, payment_intent_id: intentId },
       });
-      if (confirm?.error) {
-        setError(confirm.error);
+      // Un 4xx/5xx llega en confirmError (data viene vacío): antes se daba
+      // las gracias y la propina, cobrada, no se apuntaba al conductor.
+      if (confirmError || confirm?.error) {
+        setError(
+          (confirm?.error || "No se pudo registrar la propina") +
+            ". Si se te ha cobrado, escríbenos desde Ayuda y lo arreglamos.",
+        );
         return;
       }
       setDone(true);

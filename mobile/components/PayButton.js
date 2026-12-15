@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Platform } from "react-native";
 import { useStripe } from "@stripe/stripe-react-native";
-import { confirmPayment, createPaymentIntent } from "../lib/payments";
+import { confirmPayment, createPaymentIntent, STRIPE_PUBLISHABLE_KEY } from "../lib/payments";
 import { supabase } from "../lib/supabase";
 import { euro } from "../lib/money";
 import { Body, Button, Caption, Card, ErrorText } from "./ui";
@@ -34,7 +34,7 @@ export default function PayButton({ order, onPaid }) {
       const { error: initError } = await initPaymentSheet({
         merchantDisplayName: "ClicyVoy",
         paymentIntentClientSecret: intent.clientSecret,
-        googlePay: { merchantCountryCode: "ES", currencyCode: "EUR", testEnv: true },
+        googlePay: { merchantCountryCode: "ES", currencyCode: "EUR", testEnv: !STRIPE_PUBLISHABLE_KEY.startsWith("pk_live") },
         defaultBillingDetails: { name: order.client_name || "Cliente" },
       });
       if (initError) {

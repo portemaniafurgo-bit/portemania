@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dimensions, Modal, Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MapView, { PROVIDER_GOOGLE } from "react-native-maps";
@@ -31,6 +31,17 @@ export default function MapPicker({ visible, initial, zone = "albacete", onConfi
   const center = useRef(start);
   const [resolving, setResolving] = useState(false);
   const [hint, setHint] = useState("");
+  // El componente sigue montado entre aperturas: al abrir, el mapa vuelve a
+  // empezar en la dirección elegida (o en el centro), no donde se quedó.
+  if (visible && !center.opened) {
+    center.current = start;
+    center.opened = true;
+  } else if (!visible) {
+    center.opened = false;
+  }
+  useEffect(() => {
+    if (visible) setHint("");
+  }, [visible]);
   // iPhone: la ventana a pantalla completa empieza bajo la muesca y acaba bajo
   // la barra de inicio; sin esto el título quedaba tapado. En Android, igual
   // que antes (sin relleno extra).

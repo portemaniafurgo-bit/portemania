@@ -79,21 +79,26 @@ function clientHasNews(sig, seen) {
 }
 
 async function loadClient(userId, activeOrderId) {
-  const { data: orders } = await supabase
+  // Un fallo de lectura NO es «no hay nada»: antes borraba el registro de
+  // lo visto y, al volver la red, todo salía como nuevo. Se lanza y el
+  // llamador reintenta más tarde sin escribir nada.
+  const { data: orders, error: ordersError } = await supabase
     .from("transport_requests")
     .select("id, status, driver_id, driver_cancel_at, agreed_start_status, agreed_start_at")
     .eq("created_by_id", userId)
     .in("status", LIVE)
     .limit(50);
+  if (ordersError) throw ordersError;
   const list = orders || [];
   const pendingIds = list.filter(o => o.status === "pending" && !o.driver_id).map(o => o.id);
   let offers = [];
   if (pendingIds.length) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("price_offers")
       .select("request_id, created_date")
       .in("request_id", pendingIds)
       .eq("status", "pending");
+    if (error) throw error;
     offers = data || [];
   }
 
@@ -126,21 +131,23 @@ async function loadClient(userId, activeOrderId) {
 
 async function loadDriver(userId, onOffersTab) {
   const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-  const { data: offers } = await supabase
+  const { data: offers, error: offersError } = await supabase
     .from("price_offers")
     .select("id, request_id, status")
     .eq("driver_id", userId)
     .gte("updated_date", since)
     .limit(200);
+  if (offersError) throw offersError;
   const mine = offers || [];
   const decided = mine.filter(o => o.status === "accepted" || o.status === "rejected").map(o => o.id);
   const pendingReq = [...new Set(mine.filter(o => o.status === "pending").map(o => o.request_id))];
   let prices = {};
   if (pendingReq.length) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("transport_requests")
       .select("id, status, proposed_price, estimated_price")
       .in("id", pendingReq);
+    if (error) throw error;
     for (const r of data || []) {
       if (r.status === "pending") prices[r.id] = Number(r.proposed_price ?? r.estimated_price ?? 0);
     }

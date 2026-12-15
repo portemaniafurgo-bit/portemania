@@ -39,7 +39,7 @@ const WARN_REASONS = new Set(["not_new", "has_orders", "already_referred", "own_
  */
 export default function CompletarPerfil() {
   const router = useRouter();
-  const { user, isDriver, role } = useAuth();
+  const { user, isDriver, role, signOut } = useAuth();
   // El campo del código solo sale con el programa instalado y encendido, y
   // además abierto a todo el mundo; en el lanzamiento privado, solo al
   // personal (admin/staff), que es quien prueba la atribución.
@@ -133,9 +133,12 @@ export default function CompletarPerfil() {
         setSaving(false);
         return;
       }
-      const { error: err } = await supabase.auth.updateUser({
-        data: { full_name: fullName.trim(), phone: cleanPhone },
-      });
+      // Con tope: sin cobertura la petición podía quedarse colgada y el botón
+      // girando para siempre, sin salida de esta pantalla.
+      const { error: err } = await Promise.race([
+        supabase.auth.updateUser({ data: { full_name: fullName.trim(), phone: cleanPhone } }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("sin respuesta del servidor")), 15000)),
+      ]);
       if (err) throw err;
       // El código que se quedó sin respuesta se reintenta ya, sin esperar: si
       // llega una respuesta definitiva se borra el pendiente; si no, queda para
@@ -162,10 +165,15 @@ export default function CompletarPerfil() {
             Tu cuenta de Apple ya nos dio el email. Solo falta tu nombre y el teléfono, para que el
             conductor y tú sepáis con quién habláis y podáis llamaros durante el servicio.
           </Caption>
-        ) : (
+        ) : user?.app_metadata?.provider === "google" ? (
           <Caption>
             Tu cuenta de Google ya nos dio el email. Solo falta el teléfono, para que el conductor y
             tú podáis llamaros durante el servicio.
+          </Caption>
+        ) : (
+          <Caption>
+            Solo falta tu nombre y el teléfono, para que el conductor y tú podáis llamaros durante el
+            servicio.
           </Caption>
         )}
       </View>
@@ -201,11 +209,12 @@ export default function CompletarPerfil() {
         ) : null}
         <ErrorText>{error}</ErrorText>
         <Button title="Guardar y empezar" loading={saving} onPress={save} />
+        {/* Salida: antes no había forma de salir de aquí (cuenta equivocada,
+            sin red...). */}
+        <Button title="Cerrar sesión" variant="plain" disabled={saving} onPress={signOut} />
       </View>
 
-      <Caption>
-        Solo lo ve el conductor de tu servicio. Podrás cambiarlo cuando quieras desde tu perfil.
-      </Caption>
+      <Caption>Solo lo ve quien hace tu servicio.</Caption>
     </Screen>
   );
 }
