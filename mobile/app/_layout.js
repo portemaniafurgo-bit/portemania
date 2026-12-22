@@ -15,7 +15,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StripeProvider } from "@stripe/stripe-react-native";
-import { STRIPE_MERCHANT_ID, STRIPE_PUBLISHABLE_KEY } from "../lib/payments";
+import { STRIPE_PUBLISHABLE_KEY } from "../lib/payments";
 import { AuthProvider, useAuth } from "../lib/auth";
 import { usePushNotifications } from "../lib/push";
 import { retryPendingReferral } from "../lib/partners";
@@ -274,10 +274,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <StripeProvider
-          publishableKey={STRIPE_PUBLISHABLE_KEY}
-          merchantIdentifier={STRIPE_MERCHANT_ID}
-        >
+        <StripeProvider publishableKey={STRIPE_PUBLISHABLE_KEY}>
           <AuthProvider>
             {/* Diálogos propios en vez de Alert.alert: se cierran tocando
                 fuera o con atrás (petición 01/09). */}

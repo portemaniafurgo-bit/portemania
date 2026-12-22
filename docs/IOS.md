@@ -80,7 +80,7 @@ sin App ID principal y el botón de Apple dejaría de funcionar. Por eso
 comprobado con `npx expo config --type introspect`. La alternativa es
 construir con la variable `EXPO_NO_CAPABILITY_SYNC=1` (EAS no toca las
 capacidades y se gestionan a mano en el portal de Apple), pero entonces hay que
-activar también a mano Push Notifications y Apple Pay.
+activar también a mano Push Notifications.
 
 ### 3.1 En Apple Developer → Certificates, IDs & Profiles
 
@@ -160,21 +160,17 @@ servidor, fuera de esta rama.)
   aviso, lo primero es añadir `"mode": "production"` a las opciones de
   `expo-notifications` en `app.json` (solo afecta a iOS) y volver a construir.
 
-## 5. Apple Pay (opcional, apagado)
+## 5. Apple Pay (fuera desde el 22-dic-2026)
 
 - El pago con tarjeta va por la hoja de Stripe y en iPhone **no** ofrece Apple
-  Pay. La app ya lleva el identificador de comerciante
-  `merchant.com.clicyvoy.app`, así que el permiso de Apple Pay entra en la app.
-- ⚠️ Por eso, **antes de la primera build**, crear en Apple Developer →
-  Identifiers → **Merchant IDs** el identificador `merchant.com.clicyvoy.app`
-  (EAS puede intentar crearlo solo; si la build falla por «in-app-payments»,
-  es esto). La alternativa es quitar `merchantIdentifier` de `app.json` (solo
-  afecta a iOS) y Apple Pay quedaría fuera del todo.
-- Para encenderlo más adelante: certificado de Apple Pay en el panel de Stripe
-  (Configuración → Métodos de pago → Apple Pay → certificados iOS) y añadir
-  `applePay: { merchantCountryCode: "ES" }` en `initPaymentSheet`
-  (`components/PayButton.js` y `components/TipCard.js`). No requiere build
-  nueva: el permiso ya va dentro.
+  Pay. Se quitó `merchantIdentifier` de `app.json`: la app ya no pide el permiso
+  de Apple Pay, así que no hace falta crear ningún Merchant ID y Apple no puede
+  preguntar por una función que no se ve.
+- Para encenderlo más adelante: crear `merchant.com.clicyvoy.app` en Apple
+  Developer → Identifiers → Merchant IDs, volver a ponerlo en `app.json` (plugin
+  de Stripe) y en `StripeProvider`, subir el certificado al panel de Stripe,
+  añadir `applePay: { merchantCountryCode: "ES" }` en `initPaymentSheet`
+  (`components/PayButton.js` y `components/TipCard.js`) y hacer una build nueva.
 
 ## 6. Primera build y TestFlight
 
@@ -282,10 +278,10 @@ production` llega a los dos salvo que se ponga `--platform android` o
     required so the customer and the driver can call each other during a
     delivery; the service only operates in Spain, so a Spanish mobile number is
     required. Demo accounts already have one."*
-11. **Manifiestos de privacidad** ⚠️: tras subir la build, Apple puede mandar un
-    correo pidiendo declarar «APIs con motivo obligatorio» de alguna librería.
-    Se arregla con la clave `ios.privacyManifests` de `app.json` (solo iOS) y
-    una build nueva.
+11. **Manifiestos de privacidad**: `app.json` ya declara en
+    `ios.privacyManifests` los motivos que traen las librerías que usa la app
+    (22-dic-2026). Si Apple manda un correo pidiendo alguno más, se añade ahí
+    y se hace una build nueva.
 12. **Ficha**: capturas de iPhone 6,9" (1320 × 2868) obligatorias; URL de
    privacidad <https://clicyvoy.es/privacidad>; URL de soporte
    <https://clicyvoy.es>; categoría sugerida *Viajes* o *Empresa*; cuestionario
@@ -346,7 +342,6 @@ Probar con la build de TestFlight, en este orden, y apuntar lo que falle:
   primer plano y el modo de fondo «location», que ya se activa).
 - Los textos exactos de los botones del permiso de ubicación en iOS en español.
 - Que el entorno de notificaciones quede en `production` al exportar (§4).
-- Que EAS cree solo el Merchant ID de Apple Pay (§5).
 - Que la firma no se corte: mientras se dibuja un trazo, la pantalla del
   servicio deja de desplazarse (solo en iPhone).
 - Que la hoja de fecha nunca devuelva una hora pasada: si lo elegido es

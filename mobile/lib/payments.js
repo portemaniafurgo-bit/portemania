@@ -21,8 +21,6 @@ export const STRIPE_PUBLISHABLE_KEY =
   process.env.EXPO_PUBLIC_STRIPE_PUBLIC_KEY ||
   "pk_live_51ToqiV0CdR56sVIhbj0VfKa8mMi0EoQIJUENpcMPBJycbVxzYpxRgeLi3MGCULDhvo4ZnCYwHqnpGZLMK7riIq7J00NkSun8NR";
 
-export const STRIPE_MERCHANT_ID = "merchant.com.clicyvoy.app";
-
 /** Pide al servidor el intento de pago. Devuelve { clientSecret } o { error }. */
 export async function createPaymentIntent(orderId) {
   const { data, error } = await supabase.functions.invoke("create-payment-intent", {
