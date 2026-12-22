@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
+import { displayName } from "./displayName";
 import { supabase } from "./supabase";
 import { uploadPhoto } from "./photos";
 
@@ -384,7 +385,7 @@ export function useChat(orderId, { user, role }) {
           .insert({
             request_id: orderId,
             sender_id: user?.id,
-            sender_name: user?.user_metadata?.full_name || user?.email || "Usuario",
+            sender_name: displayName(user, role === "driver" ? "Conductor" : "Cliente"),
             sender_role: role === "driver" ? "driver" : "client",
             message: message || "📷 Foto",
             ...(image_url ? { image_url } : {}),

@@ -16,6 +16,7 @@ import EmptyState from "../../components/EmptyState";
 import ServiceIcon from "../../components/ServiceIcon";
 import { Ionicons } from "@expo/vector-icons";
 import { useBottomPadding } from "../../lib/layout";
+import { useReloadOnReturn } from "../../lib/useReloadOnReturn";
 import { colors, radius, spacing } from "../../theme";
 import { clientPhase } from "../../lib/phases";
 
@@ -163,6 +164,7 @@ export default function MisPedidos() {
       if (user) load();
     }, [user, load]),
   );
+  useReloadOnReturn(() => user && load());
 
   const onRefresh = async () => {
     setRefreshing(true);

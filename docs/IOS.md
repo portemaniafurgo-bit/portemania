@@ -338,9 +338,15 @@ Probar con la build de TestFlight, en este orden, y apuntar lo que falle:
 15. **Pantalla bloqueada más de 1 hora** con un servicio activo: la posición se
     sigue enviando y, al desbloquear, la sesión sigue abierta. La sesión se
     guarda con `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` (`lib/supabase.js`).
-16. **ClicyVoy Partners**: abrir el panel, «Copiar enlace» (debe copiar), datos
+16. **Volver a la app** tras un minuto fuera: ofertas, «Mis pedidos»,
+    contraofertas e incidencias se ponen al día solas.
+17. **Ubicación exacta apagada** (Ajustes › ClicyVoy › Localización): el
+    servicio avisa de que la posición es aproximada.
+18. **Alta con Apple sin poner nombre**: deja continuar; el conductor ve
+    «Cliente», nunca el correo oculto de Apple.
+19. **ClicyVoy Partners**: abrir el panel, «Copiar enlace» (debe copiar), datos
     de cobro (IBAN), compartir.
-17. **Borrar cuenta**: con una cuenta de prueba.
+20. **Borrar cuenta**: con una cuenta de prueba.
 
 ## 9. Lista de suposiciones sin comprobar (⚠️)
 

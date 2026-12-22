@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
@@ -38,7 +38,8 @@ import PickupAuthorization from "../../../components/PickupAuthorization";
 import ChatBubbleButton from "../../../components/ChatBubbleButton";
 import { downloadReceipt, shareReceipt } from "../../../lib/receipt";
 import { bizumInfo, useBizum } from "../../../lib/bizum";
-import { useBottomPadding } from "../../../lib/layout";
+import { KEYBOARD_DISMISS, useBottomPadding } from "../../../lib/layout";
+import { useReloadOnReturn } from "../../../lib/useReloadOnReturn";
 import { colors, radius, spacing } from "../../../theme";
 import { iosBackHeader } from "../../../components/HeaderBack";
 
@@ -110,6 +111,8 @@ export default function OrderDetail() {
   // ETA/frescura por su cuenta (TrackingMap se los pasa por onInfo).
   const [mapInfo, setMapInfo] = useState({ route: null, freshness: null });
 
+  const loadOffersRef = useRef(null);
+  useReloadOnReturn(() => loadOffersRef.current?.());
   useEffect(() => {
     if (!id) return;
     let active = true;
@@ -164,6 +167,7 @@ export default function OrderDetail() {
       for (const p of profiles) if (!map[p.created_by_id]) map[p.created_by_id] = p;
       setOfferProfiles(map);
     };
+    loadOffersRef.current = loadOffers;
     loadOffers();
 
     const channel = supabase
@@ -518,6 +522,7 @@ export default function OrderDetail() {
         contentContainerStyle={{ padding: spacing.screen, gap: spacing.lg, paddingBottom: bottomPad }}
         // Solo iPhone (Android lo ignora): sitio para el teclado.
         automaticallyAdjustKeyboardInsets
+        keyboardDismissMode={KEYBOARD_DISMISS}
       >
         {/* Canvas 1h — pedido EN CURSO: el mapa llena la parte alta a sangre
             y la hoja monta encima con asa; ETA y frescura viven en la hoja. */}

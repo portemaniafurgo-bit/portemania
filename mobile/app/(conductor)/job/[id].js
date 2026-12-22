@@ -38,8 +38,9 @@ import SignaturePad from "../../../components/SignaturePad";
 import PickupAuthorization from "../../../components/PickupAuthorization";
 import DateTimeSheet from "../../../components/DateTimeSheet";
 import { Body, Button, Caption, Card, ErrorText, Field, Loading, Title } from "../../../components/ui";
-import { useBottomPadding } from "../../../lib/layout";
+import { KEYBOARD_DISMISS, useBottomPadding } from "../../../lib/layout";
 import { colors, radius, spacing } from "../../../theme";
+import { openMail } from "../../../lib/openMail";
 
 /**
  * Trabajo activo del conductor: avanzar estados, navegar, chatear y —lo que la
@@ -952,6 +953,7 @@ export default function TrabajoActivo() {
         contentContainerStyle={{ paddingBottom: bottomPad }}
         // Solo iPhone (Android lo ignora): sitio para el teclado.
         automaticallyAdjustKeyboardInsets
+        keyboardDismissMode={KEYBOARD_DISMISS}
         scrollEnabled={!signingOnIos}
       >
       <View style={styles.statusBand}>
@@ -1339,7 +1341,7 @@ export default function TrabajoActivo() {
             </View>
             {order.client_phone ? (
               <Pressable
-                onPress={() => Linking.openURL(`tel:${order.client_phone}`)}
+                onPress={() => Linking.openURL(`tel:${order.client_phone}`).catch(() => {})}
                 style={styles.callButton}
                 hitSlop={8}
               >
@@ -1367,7 +1369,9 @@ export default function TrabajoActivo() {
                   ? Platform.OS === "ios"
                     ? "El cliente no ve dónde estás. Da permiso de ubicación a ClicyVoy («Siempre») en Ajustes."
                     : "El cliente no ve dónde estás. Da permiso de ubicación a ClicyVoy («Permitir todo el tiempo») en Ajustes."
-                  : "El cliente no puede seguirte con una posición aproximada. Activa «Usar ubicación precisa» en los permisos de ClicyVoy."}
+                  : Platform.OS === "ios"
+                    ? "El cliente no puede seguirte con una posición aproximada. En Ajustes › ClicyVoy › Localización, activa «Ubicación exacta»."
+                    : "El cliente no puede seguirte con una posición aproximada. Activa «Usar ubicación precisa» en los permisos de ClicyVoy."}
             </Caption>
             {gpsWarning !== "gps-off" ? (
               <Button
@@ -1562,13 +1566,7 @@ export default function TrabajoActivo() {
               title="Avisar a la empresa"
               variant="plain"
               icon="mail-outline"
-              onPress={() =>
-                Linking.openURL(
-                  `mailto:portemaniafurgo@gmail.com?subject=${encodeURIComponent(
-                    `Incidencia en servicio ${order.id.slice(0, 8)}`,
-                  )}`,
-                )
-              }
+              onPress={() => openMail(`Incidencia en servicio ${order.id.slice(0, 8)}`)}
             />
           </Card>
         )}

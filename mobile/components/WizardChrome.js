@@ -2,6 +2,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Button, Caption, Display, Heading } from "./ui";
+import { KEYBOARD_DISMISS } from "../lib/layout";
 import { colors, spacing } from "../theme";
 
 /**
@@ -65,6 +66,7 @@ export default function WizardChrome({
         keyboardShouldPersistTaps="handled"
         // Solo iPhone (Android lo ignora): sitio para el teclado.
         automaticallyAdjustKeyboardInsets
+        keyboardDismissMode={KEYBOARD_DISMISS}
       >
         {children}
       </ScrollView>

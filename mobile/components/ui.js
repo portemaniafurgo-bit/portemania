@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useBottomPadding } from "../lib/layout";
+import { KEYBOARD_DISMISS, useBottomPadding } from "../lib/layout";
 import { button, colors, radius, spacing, typography } from "../theme";
 
 /**
@@ -34,6 +34,7 @@ export function Screen({ children, scroll = true, style }) {
         // la lista deja sitio y el campo con el foco queda a la vista.
         // Android ignora esta propiedad.
         automaticallyAdjustKeyboardInsets
+        keyboardDismissMode={KEYBOARD_DISMISS}
       >
         {!scroll ? <View style={[styles.screenContent, { flex: 1 }, style]}>{children}</View> : children}
       </Body>

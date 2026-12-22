@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { View } from "react-native";
+import { displayName } from "../lib/displayName";
 import { supabase } from "../lib/supabase";
 import { Body, Button, Caption, Card, ErrorText, Field, Title } from "./ui";
 import { Option } from "./wizard";
@@ -45,7 +46,7 @@ export default function ReportIncident({ orderId, user }) {
       const { error: err } = await supabase.from("incidents").insert({
         request_id: orderId,
         reporter_id: user?.id,
-        reporter_name: user?.user_metadata?.full_name || user?.email || "Usuario",
+        reporter_name: displayName(user, "Usuario"),
         type,
         priority,
         description: description.trim(),

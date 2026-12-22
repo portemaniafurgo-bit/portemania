@@ -30,3 +30,9 @@ export function useSheetBottomPadding(base) {
   if (Platform.OS !== "ios" || !insets.bottom) return null;
   return { paddingBottom: Math.max(base, insets.bottom + 12) };
 }
+
+/**
+ * iPhone: el teclado numérico no tiene tecla para cerrarlo y tapa los botones
+ * de abajo; al arrastrar la pantalla se esconde. Android ya tiene «atrás».
+ */
+export const KEYBOARD_DISMISS = Platform.OS === "ios" ? "on-drag" : "none";

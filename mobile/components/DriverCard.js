@@ -76,7 +76,7 @@ export default function DriverCard({ driver, onCall }) {
 
         {driver.phone ? (
           <Pressable
-            onPress={() => (onCall ? onCall() : Linking.openURL(`tel:${driver.phone}`))}
+            onPress={() => (onCall ? onCall() : Linking.openURL(`tel:${driver.phone}`).catch(() => {}))}
             style={styles.call}
             hitSlop={8}
           >

@@ -16,7 +16,7 @@ import { pickPhotos, takePhoto } from "../../lib/photos";
 import { CARD_LABEL } from "../../lib/payment";
 import { bizumOption, useBizum } from "../../lib/bizum";
 import { euro } from "../../lib/money";
-import { useBottomPadding } from "../../lib/layout";
+import { KEYBOARD_DISMISS, useBottomPadding } from "../../lib/layout";
 import { Body, Button, Caption, ErrorText, Field, Heading, Overline, Title } from "../../components/ui";
 import { Counter, Option, Toggle } from "../../components/wizard";
 import WizardChrome from "../../components/WizardChrome";
@@ -408,6 +408,7 @@ export default function Pedir() {
           keyboardShouldPersistTaps="handled"
           // Solo iPhone (Android lo ignora): sitio para el teclado.
           automaticallyAdjustKeyboardInsets
+          keyboardDismissMode={KEYBOARD_DISMISS}
         >
           <View style={styles.sheetHandle} />
           <View style={styles.bars}>

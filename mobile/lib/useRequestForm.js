@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { displayName } from "./displayName";
 import { supabase } from "./supabase";
 import { SERVICES } from "./services";
 import { DEFAULT_TARIFFS, fetchTariffs, quoteRequest, weightsForZone, MAX_STOPS, MAX_FLOORS } from "./tariffs";
@@ -423,7 +424,7 @@ export function useRequestForm({ user } = {}) {
         ? parseScheduledAt(form.scheduled_date, form.scheduled_time)
         : null;
     const payload = {
-      client_name: form.client_name || user?.user_metadata?.full_name || user?.email || "Cliente",
+      client_name: form.client_name || displayName(user, "Cliente"),
       client_phone: form.client_phone,
       service_type: form.service,
       destination_zone: destinationZoneKey,

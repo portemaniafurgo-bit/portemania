@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { useReloadOnReturn } from "../lib/useReloadOnReturn";
 import { supabase } from "../lib/supabase";
 import { uniqueChannel } from "../lib/orders";
 import { Body, Caption, Card, Title } from "./ui";
@@ -48,6 +49,7 @@ export default function IncidentList({ orderId }) {
       load();
     }, [load]),
   );
+  useReloadOnReturn(load);
 
   // La respuesta del admin llega en vivo, sin tener que salir y volver.
   useEffect(() => {

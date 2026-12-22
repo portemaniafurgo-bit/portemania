@@ -16,6 +16,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
 import { afterModalClose } from "../../lib/afterModalClose";
+import { useReloadOnReturn } from "../../lib/useReloadOnReturn";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../lib/auth";
 import { fetchMyDriverProfile, isDriverProfileIncomplete } from "../../lib/driverProfile";
@@ -364,6 +365,11 @@ export default function Ofertas() {
       }
     }, [user, load, loadMyOffers]),
   );
+  useReloadOnReturn(() => {
+    if (!user) return;
+    load();
+    loadMyOffers();
+  });
 
   // Ofertas en vivo: cuando un pedido nuevo entra (o uno pendiente cambia de
   // manos), la lista se recarga sola — sin el polling de 10 s de la web. El

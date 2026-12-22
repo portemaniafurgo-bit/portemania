@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Body, Button, Caption, Card, Heading, Screen, Title } from "../../components/ui";
 import { colors, radius, spacing } from "../../theme";
 import { iosBackHeader } from "../../components/HeaderBack";
+import { openMail } from "../../lib/openMail";
 
 /**
  * Guía del conductor: los dos ajustes de Android sin los cuales la app no puede
@@ -19,7 +20,6 @@ import { iosBackHeader } from "../../components/HeaderBack";
  * suyo, sin nombrar Android, y el botón abre los ajustes de ClicyVoy.
  */
 const IOS = Platform.OS === "ios";
-const EMAIL = "portemaniafurgo@gmail.com";
 
 export default function AyudaConductor() {
   const abrirAjustes = async () => {
@@ -153,7 +153,7 @@ export default function AyudaConductor() {
         title="Escribir a la empresa"
         variant="plain"
         icon="mail-outline"
-        onPress={() => Linking.openURL(`mailto:${EMAIL}?subject=Ayuda%20conductor%20ClicyVoy`)}
+        onPress={() => openMail("Ayuda conductor ClicyVoy")}
       />
     </Screen>
   );

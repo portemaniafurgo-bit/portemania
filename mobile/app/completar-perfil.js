@@ -47,7 +47,8 @@ export default function CompletarPerfil() {
   const programPublic = useProgramPublic();
   const showInvite = programEnabled && (programPublic || isStaffRole(role, user?.email));
   // Apple solo da el nombre la primera vez (y a veces ni eso): si no llega, el
-  // campo sale vacío y se pide aquí, igual que el teléfono.
+  // campo sale vacío, pero es OPCIONAL. Apple rechaza las apps que obligan a
+  // dar el nombre después de «Continuar con Apple». Ver lib/displayName.js.
   const fromApple = user?.app_metadata?.provider === "apple";
   const [fullName, setFullName] = useState(
     user?.user_metadata?.full_name || user?.user_metadata?.name || "",
@@ -108,7 +109,7 @@ export default function CompletarPerfil() {
   const save = async () => {
     if (savingRef.current) return;
     const cleanPhone = phone.replace(/\s+/g, "");
-    if (!fullName.trim()) {
+    if (!fullName.trim() && !fromApple) {
       setError("Dinos tu nombre.");
       return;
     }
@@ -162,8 +163,8 @@ export default function CompletarPerfil() {
         <Heading>Un último dato</Heading>
         {fromApple ? (
           <Caption>
-            Tu cuenta de Apple ya nos dio el email. Solo falta tu nombre y el teléfono, para que el
-            conductor y tú sepáis con quién habláis y podáis llamaros durante el servicio.
+            Tu cuenta de Apple ya nos dio el email. Solo falta el teléfono, para que el conductor y tú
+            podáis llamaros durante el servicio. El nombre es opcional.
           </Caption>
         ) : user?.app_metadata?.provider === "google" ? (
           <Caption>
@@ -180,7 +181,7 @@ export default function CompletarPerfil() {
 
       <View style={{ gap: spacing.lg }}>
         <Field
-          label="Nombre y apellidos"
+          label={fromApple ? "Nombre y apellidos (opcional)" : "Nombre y apellidos"}
           value={fullName}
           onChangeText={setFullName}
           placeholder="María López García"

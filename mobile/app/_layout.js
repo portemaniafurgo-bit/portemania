@@ -252,13 +252,14 @@ export default function RootLayout() {
   // La tipografía de la marca (la landing titula con Poppins). Si tarda o
   // falla, la app arranca igual con la del sistema: una fuente nunca puede
   // dejar la pantalla en blanco.
-  const [fontsLoaded] = useFonts({
+  const [fontsReady, fontsError] = useFonts({
     Poppins_600SemiBold,
     Poppins_700Bold,
     DMSans_400Regular,
     DMSans_500Medium,
     DMSans_700Bold,
   });
+  const fontsLoaded = fontsReady || !!fontsError;
 
   useEffect(() => {
     if (!fontsLoaded) return;

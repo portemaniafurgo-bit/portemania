@@ -430,7 +430,12 @@ export async function startTracking(profileId) {
   // Maps (expo-location en iOS solo exige el permiso de primer plano para
   // startLocationUpdatesAsync). Lo que sin «Siempre» no hay es relanzar la app
   // si el sistema la cierra. Por eso en iOS un «no» aquí no bloquea.
-  const background = await requestTrackingBackgroundLocation();
+  // En iPhone, con tope: el seguimiento no puede quedarse esperando a un aviso
+  // que el sistema quizá no enseñe.
+  const background =
+    Platform.OS === "ios"
+      ? await withTimeout(requestTrackingBackgroundLocation(), 30_000, { granted: false })
+      : await requestTrackingBackgroundLocation();
   if (!background.granted && Platform.OS !== "ios") {
     // Si lo que rechazó fue nuestro aviso (y el permiso SÍ está), decir que
     // falta el permiso le mandaría a buscar algo que ya tiene.
@@ -602,8 +607,8 @@ export async function trackingHealth() {
     running,
     servicesOn,
     granted: !!foreground?.granted,
-    // Android dice «coarse» si solo se dio la aproximada.
-    precise: foreground?.android?.accuracy !== "coarse",
+    // Si solo se dio la aproximada, Android dice «coarse» e iPhone «reduced».
+    precise: foreground?.android?.accuracy !== "coarse" && foreground?.ios?.accuracy !== "reduced",
     // En iPhone «Siempre» no es imprescindible (ver startTracking).
     backgroundOk: Platform.OS === "ios" || !!background?.granted,
   };
