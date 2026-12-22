@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
+import { afterModalClose } from "../../lib/afterModalClose";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../lib/auth";
 import { fetchMyDriverProfile, isDriverProfileIncomplete } from "../../lib/driverProfile";
@@ -760,11 +761,14 @@ export default function Ofertas() {
             onClose={() => setDetailFor(null)}
             onAccept={() => {
               setDetailFor(null);
-              withScheduleWarning(order, () => (negotiable ? acceptAtClientPrice(order) : accept(order)));
+              // Puede sacar un aviso: en iPhone, cuando esta hoja ya se ha cerrado.
+              afterModalClose(() =>
+                withScheduleWarning(order, () => (negotiable ? acceptAtClientPrice(order) : accept(order))),
+              );
             }}
             onCounter={() => {
               setDetailFor(null);
-              setCounterFor(order.id);
+              afterModalClose(() => setCounterFor(order.id));
               setCounterAnchor(null);
               setCounterNet(Math.round(netFromGross(order.estimated_price || order.proposed_price || 40, pct)));
               setCounterMessage("");

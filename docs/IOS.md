@@ -232,6 +232,11 @@ production` llega a los dos salvo que se ponga `--platform android` o
    > area cannot be booked. To review the driver flow, log in with the driver
    > demo account and open the active job prepared for review.
 
+   **Comerciante en la UE (DSA)**: App Store Connect pregunta si el titular es
+   «comerciante» (*trader*). Si lo es, Apple verifica y **publica en la ficha**
+   su dirección (o apartado postal), teléfono y correo, y pide un documento que
+   los acredite. Lo declara el titular; decidir antes qué datos se enseñan.
+
 4. **Cuentas de prueba para Apple** (en *Información para la revisión*):
    - Un **cliente** con email y contraseña.
    - Un **conductor verificado** con email y contraseña y un servicio aceptado
@@ -318,17 +323,24 @@ Probar con la build de TestFlight, en este orden, y apuntar lo que falle:
    abierta, mensaje de chat, cambio de estado; tocar el aviso abre la pantalla
    correcta. Comprobar que suena (sonido normal de iPhone).
 10. **Pago con tarjeta**: hoja de Stripe, tarjeta real de bajo importe o
-    reembolsable; con tarjeta que pida 3DS. ⚠️ Si 3DS abre una web, puede no
-    cerrarse sola (la app no le da a Stripe una dirección de vuelta para iOS);
-    cerrándola a mano el pago sigue siendo válido.
+    reembolsable; con tarjeta que pida 3DS. ⚠️ El servidor crea los cobros con
+    `allow_redirects: never` (sin métodos que salgan a otra web), por eso la
+    app no le da a Stripe una dirección de vuelta (`returnURL`).
 11. **Recibo PDF**: «Guardar en Archivos» desde la hoja de compartir.
 12. **Ayuda del conductor**: textos de iPhone y el botón abre los Ajustes de
     ClicyVoy.
 13. **Flechas atrás**: Ayuda, Métodos de pago, Datos de facturación, Tu pedido,
     Mis facturas.
-14. **ClicyVoy Partners**: abrir el panel, «Copiar enlace» (debe copiar), datos
+14. **Ventanas seguidas**: iOS no abre una ventana mientras otra se cierra
+    (`lib/afterModalClose.js`). Probar: foto desde «Añadir foto» y desde el
+    chat (cámara y galería), contraoferta y aceptar desde el detalle de una
+    oferta, y aceptar un servicio programado que se solapa con otro.
+15. **Pantalla bloqueada más de 1 hora** con un servicio activo: la posición se
+    sigue enviando y, al desbloquear, la sesión sigue abierta. La sesión se
+    guarda con `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` (`lib/supabase.js`).
+16. **ClicyVoy Partners**: abrir el panel, «Copiar enlace» (debe copiar), datos
     de cobro (IBAN), compartir.
-15. **Borrar cuenta**: con una cuenta de prueba.
+17. **Borrar cuenta**: con una cuenta de prueba.
 
 ## 9. Lista de suposiciones sin comprobar (⚠️)
 

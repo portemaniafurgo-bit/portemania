@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Button } from "./ui";
+import { afterModalClose } from "../lib/afterModalClose";
 import { useSheetBottomPadding } from "../lib/layout";
 import { colors, radius, spacing } from "../theme";
 
@@ -38,7 +39,7 @@ export function DialogProvider({ children }) {
   const dismiss = useCallback(() => {
     const current = dialog;
     close();
-    current?.onDismiss?.();
+    if (current?.onDismiss) afterModalClose(current.onDismiss);
   }, [dialog, close]);
 
   const actions = dialog?.actions?.length ? dialog.actions : [{ text: "Vale", style: "cancel" }];
@@ -71,7 +72,9 @@ export function DialogProvider({ children }) {
                 style={action.style === "destructive" ? styles.destructive : null}
                 onPress={() => {
                   close();
-                  action.onPress?.();
+                  // En iPhone, cuando el diálogo ya se ha ido: la acción puede
+                  // abrir la cámara, la galería u otro diálogo.
+                  if (action.onPress) afterModalClose(action.onPress);
                 }}
               />
             ))}

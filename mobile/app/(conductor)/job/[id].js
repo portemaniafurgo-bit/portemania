@@ -651,9 +651,8 @@ export default function TrabajoActivo() {
 
   const pickAgreedStart = () => {
     if (Platform.OS === "ios") {
-      // Puede llegar desde un diálogo que aún se está cerrando: iOS no abre
-      // una ventana modal mientras otra se cierra, así que se espera un poco.
-      setTimeout(() => setIosStartOpen(true), 350);
+      // Si llega desde un diálogo, Dialog.js ya ha esperado a que se cierre.
+      setIosStartOpen(true);
       return;
     }
     const now = new Date();
@@ -1361,9 +1360,13 @@ export default function TrabajoActivo() {
             </Body>
             <Caption>
               {gpsWarning === "gps-off"
-                ? "El cliente no ve dónde estás. Enciende la ubicación (GPS) desde la barra de arriba del móvil."
+                ? Platform.OS === "ios"
+                  ? "El cliente no ve dónde estás. Enciende la localización en Ajustes › Privacidad y seguridad › Localización."
+                  : "El cliente no ve dónde estás. Enciende la ubicación (GPS) desde la barra de arriba del móvil."
                 : gpsWarning === "no-permission"
-                  ? "El cliente no ve dónde estás. Da permiso de ubicación a ClicyVoy («Permitir todo el tiempo») en Ajustes."
+                  ? Platform.OS === "ios"
+                    ? "El cliente no ve dónde estás. Da permiso de ubicación a ClicyVoy («Siempre») en Ajustes."
+                    : "El cliente no ve dónde estás. Da permiso de ubicación a ClicyVoy («Permitir todo el tiempo») en Ajustes."
                   : "El cliente no puede seguirte con una posición aproximada. Activa «Usar ubicación precisa» en los permisos de ClicyVoy."}
             </Caption>
             {gpsWarning !== "gps-off" ? (

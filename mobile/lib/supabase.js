@@ -1,4 +1,5 @@
 import "react-native-url-polyfill/auto";
+import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { createClient } from "@supabase/supabase-js";
 
@@ -12,6 +13,12 @@ import { createClient } from "@supabase/supabase-js";
  * ~2 KB por entrada, así que la sesión se parte en trozos.
  */
 const CHUNK_SIZE = 1800;
+
+// iPhone: por defecto el llavero solo se puede leer con el móvil DESBLOQUEADO.
+// El seguimiento envía la posición con la pantalla bloqueada y necesita la
+// sesión: con esto se puede leer desde el primer desbloqueo tras encenderlo, y
+// no se copia a otro iPhone. En Android esta opción no hace nada.
+const STORE_OPTIONS = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 
 // REGLA DURA: este adaptador no puede lanzar JAMÁS. SecureStore descifra con
 // una clave del Keystore de Android y tras una reinstalación (u otros azares
@@ -36,6 +43,9 @@ export const SecureStoreAdapter = {
       }
       return parts.join("");
     } catch {
+      // En iPhone un fallo de lectura suele ser pasajero (móvil bloqueado
+      // recién encendido): borrar aquí cerraría la sesión de verdad.
+      if (Platform.OS === "ios") return null;
       // Ilegible: limpiar los restos para que la próxima escritura parta sana.
       try {
         await this.removeItem(key);
@@ -48,14 +58,14 @@ export const SecureStoreAdapter = {
     try {
       await this.removeItem(key);
       if (value.length <= CHUNK_SIZE) {
-        await SecureStore.setItemAsync(key, value);
+        await SecureStore.setItemAsync(key, value, STORE_OPTIONS);
         return;
       }
       const count = Math.ceil(value.length / CHUNK_SIZE);
       for (let i = 0; i < count; i++) {
-        await SecureStore.setItemAsync(`${key}.${i}`, value.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
+        await SecureStore.setItemAsync(`${key}.${i}`, value.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE), STORE_OPTIONS);
       }
-      await SecureStore.setItemAsync(key, `__chunks__:${count}`);
+      await SecureStore.setItemAsync(key, `__chunks__:${count}`, STORE_OPTIONS);
     } catch {
       // Si no se pudo guardar, la sesión vivirá solo en memoria esta vez.
     }
