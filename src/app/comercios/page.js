@@ -77,8 +77,7 @@ const shops = [
     name: "Ocasiones La Moneta",
     place: "Comercio en Albacete",
     url: "https://www.ocasioneslamoneta.es/",
-    // Es una WebP aunque lleve extensión .jpg (así llegó en la web de Renato).
-    image: { src: "/ocasiones-la-moneta.jpg", width: 691, height: 1536 },
+    image: { src: "/ocasiones-la-moneta.png", width: 500, height: 161 },
   },
 ];
 
@@ -295,8 +294,8 @@ export default async function ComerciosPage() {
                   alt={shop.name}
                   width={shop.image.width}
                   height={shop.image.height}
-                  sizes="96px"
-                  className="w-24 h-auto rounded-xl flex-shrink-0"
+                  sizes="(min-width: 768px) 160px, 112px"
+                  className="w-28 md:w-40 h-auto rounded-lg flex-shrink-0"
                 />
                 <div>
                   <h3 className="text-lg font-bold text-gray-900">{shop.name}</h3>
