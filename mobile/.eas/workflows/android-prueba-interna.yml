@@ -1,0 +1,22 @@
+name: Android a prueba interna
+
+# Solo a mano: compila la rama elegida y publica el resultado en la pista de
+# prueba interna de Google Play. Nunca toca producción.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  compilar:
+    name: Compilar Android
+    type: build
+    params:
+      platform: android
+      profile: production
+
+  publicar_interna:
+    name: Publicar en prueba interna
+    type: submit
+    needs: [compilar]
+    params:
+      build_id: ${{ needs.compilar.outputs.build_id }}
+      profile: interna
