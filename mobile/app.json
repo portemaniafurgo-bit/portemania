@@ -92,7 +92,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "ClicyVoy necesita acceso a tus fotos para adjuntar imágenes de la carga.",
+          "photosPermission": "ClicyVoy necesita acceso a tus fotos para adjuntar imágenes de la carga, enviarlas por el chat y, si eres conductor, subir tus documentos.",
           "cameraPermission": "ClicyVoy necesita la cámara para fotografiar la carga y los documentos.",
           "microphonePermission": false
         }
