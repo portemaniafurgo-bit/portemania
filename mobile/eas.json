@@ -25,7 +25,15 @@
       },
       "channel": "preview"
     },
+    "simulador": {
+      "environment": "production",
+      "distribution": "internal",
+      "ios": {
+        "simulator": true
+      }
+    },
     "production": {
+      "environment": "production",
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
@@ -37,9 +45,14 @@
     }
   },
   "submit": {
+    "interna": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    },
     "production": {
       "android": {
-        "serviceAccountKeyPath": "./play-service-account.json",
         "track": "internal",
         "releaseStatus": "draft"
       },

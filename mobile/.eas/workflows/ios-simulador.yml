@@ -1,0 +1,17 @@
+name: iPhone para simulador
+
+# Comprueba que la app compila para iPhone. No necesita cuenta de Apple y no
+# publica nada. Se lanza a mano o al cambiar este fichero en feat/app-store.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [feat/app-store]
+    paths: ["mobile/.eas/workflows/ios-simulador.yml", ".eas/workflows/ios-simulador.yml"]
+
+jobs:
+  compilar:
+    name: Compilar para simulador
+    type: build
+    params:
+      platform: ios
+      profile: simulador
