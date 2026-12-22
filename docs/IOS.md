@@ -347,6 +347,12 @@ Probar con la build de TestFlight, en este orden, y apuntar lo que falle:
 19. **ClicyVoy Partners**: abrir el panel, «Copiar enlace» (debe copiar), datos
     de cobro (IBAN), compartir.
 20. **Borrar cuenta**: con una cuenta de prueba.
+21. **Contraoferta con el teclado abierto** (sobre todo en un iPhone pequeño):
+    la hoja se desplaza y se llega a «Enviar».
+22. **Barra de «Proponer mi precio»**: tocar la bolita sin arrastrar no salta
+    al precio mínimo; arrastrando, el precio sigue al dedo.
+23. **Chat**: al abrir el teclado se ve el último mensaje; al arrastrar se
+    esconde. Al volver al pedido, «está escribiendo…» sigue saliendo.
 
 ## 9. Lista de suposiciones sin comprobar (⚠️)
 

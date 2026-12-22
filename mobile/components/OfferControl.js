@@ -113,7 +113,14 @@ export default function OfferControl({ value, min, max, closed, enabled, onToggl
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: e => setFromX(e.nativeEvent.locationX),
+      // Las piezas de dentro no reciben toques, así que locationX siempre se
+      // mide desde el borde de la barra: con eso se sabe dónde empieza en la
+      // pantalla. Antes, tocar la bolita sin arrastrar ponía el precio mínimo.
+      onPanResponderGrant: e => {
+        const { pageX, locationX } = e.nativeEvent;
+        offsetX.current = pageX - locationX;
+        setFromX(locationX);
+      },
       onPanResponderMove: (e, gesture) => setFromX(gesture.moveX - offsetX.current),
     }),
   ).current;
@@ -187,15 +194,16 @@ export default function OfferControl({ value, min, max, closed, enabled, onToggl
 
           <View
             style={styles.track}
+            // La barra mide 6 px: sin este margen no hay quien la acierte.
+            hitSlop={{ top: 14, bottom: 14, left: 10, right: 10 }}
             onLayout={e => {
               width.current = e.nativeEvent.layout.width;
-              offsetX.current = e.nativeEvent.layout.x + spacing.screen + 18;
             }}
             {...pan.panHandlers}
           >
             {/* La barra se tiñe según lo fácil que sea que lo acepten */}
-            <View style={[styles.fill, { width: `${pct * 100}%`, backgroundColor: acceptance.color }]} />
-            <View style={[styles.thumb, { left: `${pct * 100}%`, backgroundColor: acceptance.color }]} />
+            <View pointerEvents="none" style={[styles.fill, { width: `${pct * 100}%`, backgroundColor: acceptance.color }]} />
+            <View pointerEvents="none" style={[styles.thumb, { left: `${pct * 100}%`, backgroundColor: acceptance.color }]} />
           </View>
 
           {typedNote ? <Caption style={{ color: colors.destructive }}>{typedNote}</Caption> : null}

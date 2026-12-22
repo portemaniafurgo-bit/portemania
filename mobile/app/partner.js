@@ -11,7 +11,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useAuth } from "../lib/auth";
-import { useBottomPadding } from "../lib/layout";
+import { KEYBOARD_DISMISS, useBottomPadding } from "../lib/layout";
 import {
   fetchDashboard,
   fetchProgramSettings,
@@ -183,6 +183,7 @@ export default function PartnerScreen() {
           style={{ flex: 1 }}
           contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={KEYBOARD_DISMISS}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

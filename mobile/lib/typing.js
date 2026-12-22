@@ -9,6 +9,42 @@ import { supabase } from "./supabase";
  * está escribiendo y la otra lo ve; si deja de llegar el aviso, desaparece
  * solo a los 4 segundos.
  */
+
+/**
+ * Un canal por pedido, COMPARTIDO por las pantallas que lo usan a la vez (el
+ * botón flotante del pedido sigue montado debajo del chat). Con el mismo
+ * nombre Supabase devuelve el mismo canal, así que al cerrar el chat se
+ * quitaba también el del botón, y ya no volvía a avisar.
+ */
+const shared = new Map(); // orderId → { channel, listeners: Set }
+
+function joinTyping(orderId, listener) {
+  let entry = shared.get(orderId);
+  if (!entry) {
+    const listeners = new Set();
+    const channel = supabase.channel(`typing-${orderId}`, {
+      config: { broadcast: { self: false } },
+    });
+    channel
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        listeners.forEach(fn => fn(payload));
+      })
+      .subscribe();
+    entry = { channel, listeners };
+    shared.set(orderId, entry);
+  }
+  entry.listeners.add(listener);
+  return {
+    channel: entry.channel,
+    leave: () => {
+      entry.listeners.delete(listener);
+      if (entry.listeners.size) return;
+      shared.delete(orderId);
+      supabase.removeChannel(entry.channel);
+    },
+  };
+}
+
 export function useTyping(orderId, { user, enabled = true } = {}) {
   const [partnerTyping, setPartnerTyping] = useState(false);
   const channelRef = useRef(null);
@@ -18,24 +54,19 @@ export function useTyping(orderId, { user, enabled = true } = {}) {
   useEffect(() => {
     if (!orderId || !enabled) return;
 
-    const channel = supabase.channel(`typing-${orderId}`, {
-      config: { broadcast: { self: false } },
+    const { channel, leave } = joinTyping(orderId, payload => {
+      // Lo propio no cuenta: solo interesa que escriba el otro.
+      if (!payload?.from || payload.from === user?.id) return;
+      setPartnerTyping(true);
+      clearTimeout(hideTimer.current);
+      hideTimer.current = setTimeout(() => setPartnerTyping(false), 4000);
     });
-
-    channel
-      .on("broadcast", { event: "typing" }, ({ payload }) => {
-        // Lo propio no cuenta: solo interesa que escriba el otro.
-        if (!payload?.from || payload.from === user?.id) return;
-        setPartnerTyping(true);
-        clearTimeout(hideTimer.current);
-        hideTimer.current = setTimeout(() => setPartnerTyping(false), 4000);
-      })
-      .subscribe();
 
     channelRef.current = channel;
     return () => {
       clearTimeout(hideTimer.current);
-      supabase.removeChannel(channel);
+      setPartnerTyping(false);
+      leave();
       channelRef.current = null;
     };
   }, [orderId, enabled, user?.id]);

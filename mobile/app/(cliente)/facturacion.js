@@ -72,7 +72,8 @@ export default function Facturacion({ embedded = false, onSaved }) {
       if (err) throw err;
       setSaved(true);
       onSaved?.();
-      if (!embedded) router.back();
+      // No `router.back()`: en las pestañas salta a la primera (Pedir).
+      if (!embedded) router.navigate("/(cliente)/profile");
     } catch (err) {
       setError("No se pudieron guardar los datos: " + (err.message || "error de conexión"));
     } finally {

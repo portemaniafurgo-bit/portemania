@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -22,6 +23,7 @@ import { markChatRead } from "../lib/unread";
 import { setOpenChat } from "../lib/push";
 import { pickPhotos, takePhoto } from "../lib/photos";
 import { Caption, Loading } from "./ui";
+import { KEYBOARD_DISMISS } from "../lib/layout";
 import { colors, radius, spacing } from "../theme";
 
 /**
@@ -81,6 +83,15 @@ export default function ChatThread({ orderId, partnerRole }) {
     if (orderId) markChatRead(orderId);
     return () => clearTimeout(timer);
   }, [messages.length, orderId]);
+
+  // Al abrir el teclado la lista se encoge: sin bajar otra vez, el último
+  // mensaje quedaba escondido justo cuando se va a contestar.
+  useEffect(() => {
+    const sub = Keyboard.addListener("keyboardDidShow", () =>
+      scrollRef.current?.scrollToEnd({ animated: true }),
+    );
+    return () => sub.remove();
+  }, []);
 
   if (loading) return <Loading label="Abriendo el chat…" />;
   if (!order) return <Loading label="Pedido no encontrado" />;
@@ -169,6 +180,7 @@ export default function ChatThread({ orderId, partnerRole }) {
           style={{ flex: 1 }}
           contentContainerStyle={styles.messages}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={KEYBOARD_DISMISS}
         >
           {messages.length === 0 ? (
             <Caption style={{ textAlign: "center", marginTop: spacing.xxl }}>

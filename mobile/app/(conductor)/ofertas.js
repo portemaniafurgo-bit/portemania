@@ -33,7 +33,7 @@ import { useDialog } from "../../components/Dialog";
 import OfferCard from "../../components/OfferCard";
 import OfferDetailSheet from "../../components/OfferDetailSheet";
 import { Body, Button, Caption, Card, ErrorText, Heading, Loading, Title } from "../../components/ui";
-import { useBottomPadding, useSheetBottomPadding } from "../../lib/layout";
+import { KEYBOARD_DISMISS, useBottomPadding, useSheetBottomPadding } from "../../lib/layout";
 import { colors, radius, spacing } from "../../theme";
 
 /**
@@ -798,133 +798,144 @@ export default function Ofertas() {
           <View style={[styles.counterSheet, counterSheetPad]}>
             <View style={styles.sheetHandle} />
 
-            {counterOrder ? (
-              <View style={styles.header}>
-                <Caption>
-                  {counterService?.label || "Servicio"}
-                  {counterOrder.needs_help ? " · con ayuda" : ""}
-                </Caption>
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={styles.counterClientPrice}>{euro(netFromGross(counterBase, pct), 2)} para ti</Text>
-                  <Caption>el cliente ofrece {euro(counterBase, 2)}</Caption>
-                </View>
-              </View>
-            ) : null}
-
-            <Title>Tu contraoferta</Title>
-            <Caption>
-              Escribe lo que quieres cobrar TÚ. Te enseñamos lo que pagaría el cliente (con la comisión
-              de ClicyVoy del {pct} %). Di también por qué: con motivo se acepta el doble de veces.
-            </Caption>
-
-            {/* Importe que cobra el conductor: se teclea o con +/−. Debajo, lo
-                que pagaría el cliente, que es lo que se envía. */}
-            <View style={styles.counterRow}>
-              <Pressable
-                onPress={() => stepCounter(-1)}
-                style={styles.stepper}
-                hitSlop={6}
-                accessibilityLabel="Un euro menos"
-              >
-                <Ionicons name="remove" size={22} color={colors.primary} />
-              </Pressable>
-              <View style={{ alignItems: "center", flex: 1 }}>
-                <Caption>Tú cobras</Caption>
-                <View style={styles.counterInputRow}>
-                  <TextInput
-                    value={counterText}
-                    onChangeText={t => setCounterText(t.replace(/[^0-9.,]/g, ""))}
-                    keyboardType="decimal-pad"
-                    inputMode="decimal"
-                    selectTextOnFocus
-                    maxLength={7}
-                    style={styles.counterBigInput}
-                    accessibilityLabel="Lo que quieres cobrar tú, en euros"
-                  />
-                  <Text style={styles.counterBig}>€</Text>
-                </View>
-                {Number.isFinite(counterGross) ? (
-                  <Caption style={{ textAlign: "center" }}>
-                    El cliente pagará {euro(counterGross, 2)}
-                    {counterDelta !== 0
-                      ? ` (${counterDelta > 0 ? "+" : "−"}${euro(Math.abs(counterDelta), 2)} sobre su oferta)`
-                      : " (igual que su oferta)"}
+            {/* Con scroll: en iPhone, con el teclado abierto la hoja no cabe y
+                «Enviar» quedaba debajo del teclado, sin forma de cerrarlo (el
+                numérico no trae tecla para eso). */}
+            <ScrollView
+              style={{ flexShrink: 1, flexGrow: 0 }}
+              contentContainerStyle={{ gap: spacing.md }}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={KEYBOARD_DISMISS}
+              showsVerticalScrollIndicator={false}
+            >
+              {counterOrder ? (
+                <View style={styles.header}>
+                  <Caption>
+                    {counterService?.label || "Servicio"}
+                    {counterOrder.needs_help ? " · con ayuda" : ""}
                   </Caption>
-                ) : null}
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={styles.counterClientPrice}>{euro(netFromGross(counterBase, pct), 2)} para ti</Text>
+                    <Caption>el cliente ofrece {euro(counterBase, 2)}</Caption>
+                  </View>
+                </View>
+              ) : null}
+
+              <Title>Tu contraoferta</Title>
+              <Caption>
+                Escribe lo que quieres cobrar TÚ. Te enseñamos lo que pagaría el cliente (con la comisión
+                de ClicyVoy del {pct} %). Di también por qué: con motivo se acepta el doble de veces.
+              </Caption>
+
+              {/* Importe que cobra el conductor: se teclea o con +/−. Debajo, lo
+                  que pagaría el cliente, que es lo que se envía. */}
+              <View style={styles.counterRow}>
+                <Pressable
+                  onPress={() => stepCounter(-1)}
+                  style={styles.stepper}
+                  hitSlop={6}
+                  accessibilityLabel="Un euro menos"
+                >
+                  <Ionicons name="remove" size={22} color={colors.primary} />
+                </Pressable>
+                <View style={{ alignItems: "center", flex: 1 }}>
+                  <Caption>Tú cobras</Caption>
+                  <View style={styles.counterInputRow}>
+                    <TextInput
+                      value={counterText}
+                      onChangeText={t => setCounterText(t.replace(/[^0-9.,]/g, ""))}
+                      keyboardType="decimal-pad"
+                      inputMode="decimal"
+                      selectTextOnFocus
+                      maxLength={7}
+                      style={styles.counterBigInput}
+                      accessibilityLabel="Lo que quieres cobrar tú, en euros"
+                    />
+                    <Text style={styles.counterBig}>€</Text>
+                  </View>
+                  {Number.isFinite(counterGross) ? (
+                    <Caption style={{ textAlign: "center" }}>
+                      El cliente pagará {euro(counterGross, 2)}
+                      {counterDelta !== 0
+                        ? ` (${counterDelta > 0 ? "+" : "−"}${euro(Math.abs(counterDelta), 2)} sobre su oferta)`
+                        : " (igual que su oferta)"}
+                    </Caption>
+                  ) : null}
+                </View>
+                <Pressable
+                  onPress={() => stepCounter(1)}
+                  style={styles.stepper}
+                  hitSlop={6}
+                  accessibilityLabel="Un euro más"
+                >
+                  <Ionicons name="add" size={22} color={colors.primary} />
+                </Pressable>
               </View>
-              <Pressable
-                onPress={() => stepCounter(1)}
-                style={styles.stepper}
-                hitSlop={6}
-                accessibilityLabel="Un euro más"
-              >
-                <Ionicons name="add" size={22} color={colors.primary} />
-              </Pressable>
-            </View>
-            {counterLimitMsg ? <ErrorText>{counterLimitMsg}</ErrorText> : null}
+              {counterLimitMsg ? <ErrorText>{counterLimitMsg}</ErrorText> : null}
 
-            {/* Atajos: lo que cobrarías con la tarifa y dos escalones por encima */}
-            <View style={styles.chips}>
-              {[0, 2, 5].map(extra => {
-                const value = Math.round(netFromGross(counterOrder?.estimated_price || counterBase, pct) + extra);
-                const active = counterNet === value;
-                return (
-                  <Pressable
-                    key={extra}
-                    onPress={() => setCounterNet(value)}
-                    style={[styles.chip, active && styles.chipOn]}
-                  >
-                    <Text style={[styles.chipText, active && { color: colors.primary }]}>
-                      {euro(value)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+              {/* Atajos: lo que cobrarías con la tarifa y dos escalones por encima */}
+              <View style={styles.chips}>
+                {[0, 2, 5].map(extra => {
+                  const value = Math.round(netFromGross(counterOrder?.estimated_price || counterBase, pct) + extra);
+                  const active = counterNet === value;
+                  return (
+                    <Pressable
+                      key={extra}
+                      onPress={() => setCounterNet(value)}
+                      style={[styles.chip, active && styles.chipOn]}
+                    >
+                      <Text style={[styles.chipText, active && { color: colors.primary }]}>
+                        {euro(value)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            <Text style={styles.overline}>Motivo (opcional)</Text>
-            <View style={styles.chips}>
-              {COUNTER_REASONS.map(reason => {
-                const active = counterMessage.includes(reason);
-                return (
-                  <Pressable
-                    key={reason}
-                    onPress={() =>
-                      setCounterMessage(prev =>
-                        prev.includes(reason)
-                          ? prev.replace(reason, "").replace(/\s*·\s*$/, "").trim()
-                          : prev
-                            ? `${prev} · ${reason}`
-                            : reason,
-                      )
-                    }
-                    style={[styles.chip, active && styles.chipOn]}
-                  >
-                    <Text style={[styles.chipText, active && { color: colors.primary }]}>{reason}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <TextInput
-              value={counterMessage}
-              onChangeText={setCounterMessage}
-              placeholder="Y si quieres, cuéntaselo con tus palabras…"
-              placeholderTextColor={colors.subtle}
-              style={styles.counterInput}
-              multiline
-            />
+              <Text style={styles.overline}>Motivo (opcional)</Text>
+              <View style={styles.chips}>
+                {COUNTER_REASONS.map(reason => {
+                  const active = counterMessage.includes(reason);
+                  return (
+                    <Pressable
+                      key={reason}
+                      onPress={() =>
+                        setCounterMessage(prev =>
+                          prev.includes(reason)
+                            ? prev.replace(reason, "").replace(/\s*·\s*$/, "").trim()
+                            : prev
+                              ? `${prev} · ${reason}`
+                              : reason,
+                        )
+                      }
+                      style={[styles.chip, active && styles.chipOn]}
+                    >
+                      <Text style={[styles.chipText, active && { color: colors.primary }]}>{reason}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <TextInput
+                value={counterMessage}
+                onChangeText={setCounterMessage}
+                placeholder="Y si quieres, cuéntaselo con tus palabras…"
+                placeholderTextColor={colors.subtle}
+                style={styles.counterInput}
+                multiline
+              />
 
-            <Button
-              title={
-                counterValid
-                  ? `Enviar · cobras ${euro(counterNet, 2)}`
-                  : "Enviar contraoferta"
-              }
-              loading={negotiating}
-              disabled={!counterValid}
-              onPress={() => counterOrder && sendCounterOffer(counterOrder)}
-            />
-            <Button title="Cancelar" variant="plain" disabled={negotiating} onPress={() => setCounterFor(null)} />
+              <Button
+                title={
+                  counterValid
+                    ? `Enviar · cobras ${euro(counterNet, 2)}`
+                    : "Enviar contraoferta"
+                }
+                loading={negotiating}
+                disabled={!counterValid}
+                onPress={() => counterOrder && sendCounterOffer(counterOrder)}
+              />
+              <Button title="Cancelar" variant="plain" disabled={negotiating} onPress={() => setCounterFor(null)} />
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -981,8 +992,9 @@ const styles = StyleSheet.create({
   liveDot: { width: 7, height: 7, borderRadius: radius.full, backgroundColor: colors.success },
   liveText: { fontSize: 11.5, fontFamily: "DMSans_500Medium", color: "#0B8C63" },
   myOfferBox: { backgroundColor: colors.primarySoft, borderRadius: radius.md, padding: spacing.md, gap: 4 },
-  backdrop: { flex: 1, backgroundColor: "#00000066" },
+  backdrop: { flex: 1, minHeight: 64, backgroundColor: "#00000066" },
   counterSheet: {
+    flexShrink: 1,
     backgroundColor: colors.card,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
